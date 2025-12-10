@@ -1,2 +1,14 @@
-Declaration Service is an information system designed to help Ukrainian citizens living in EU countries fill out and submit tax returns.
-The project automates data collection and tax return preparation, provides guidance on the requirements of various EU countries, and simplifies the process of interacting with local tax authorities.
+# Declaration Service — Backend API  
+Modern tax declaration assistant backend built with **C#** and **ASP.NET Core**.
+
+## 📌 Overview  
+This repository contains the backend API for the **Declaration Service** — a system designed to help users manage, calculate, and submit tax-related information.  
+The backend provides secure authentication, data storage, validation, business logic, and REST API endpoints for the frontend application.
+
+## 🛠 Tech Stack
+- **.NET 8 / ASP.NET Core Web API**
+- **Entity Framework Core**
+- **SQL Server** (Express/Developer or cloud-hosted)
+- **C# 12**
+- **Swagger / OpenAPI**
+- **Migrations via EF Core Tools**
