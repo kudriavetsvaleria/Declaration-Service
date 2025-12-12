@@ -1,5 +1,7 @@
-using DeclarationService.Application.Abstractions;
+п»їusing DeclarationService.Application.Abstractions;
 using DeclarationService.Infrastructure.Persistence;
+using DeclarationService.Infrastructure.Persistence.Repositories;
+using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -8,7 +10,7 @@ builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
-// CORS (разрешаем фронту обращаться к API)
+// CORS (СЂР°Р·СЂРµС€Р°РµРј С„СЂРѕРЅС‚Сѓ РѕР±СЂР°С‰Р°С‚СЊСЃСЏ Рє API)
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("Frontend", policy =>
@@ -20,11 +22,25 @@ builder.Services.AddCors(options =>
     });
 });
 
-// DI (подключаем репозиторий)
-builder.Services.AddSingleton<IDeclarationRepository, InMemoryDeclarationRepository>();
+// =======================
+// DATABASE (Entity Framework + SQL Server)
+// =======================
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseSqlServer(
+        builder.Configuration.GetConnectionString("DefaultConnection")
+    )
+);
+
+// =======================
+// DI (СЂРµРїРѕР·РёС‚РѕСЂРёРё)
+// =======================
+builder.Services.AddScoped<IDeclarationRepository, EfDeclarationRepository>();
 
 var app = builder.Build();
 
+// =======================
+// MIDDLEWARE
+// =======================
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
