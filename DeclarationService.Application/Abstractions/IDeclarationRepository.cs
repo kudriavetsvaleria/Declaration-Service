@@ -1,0 +1,10 @@
+﻿using DeclarationService.Domain.Entities;
+
+namespace DeclarationService.Application.Abstractions;
+
+public interface IDeclarationRepository
+{
+    Task<Declaration> AddAsync(Declaration declaration, CancellationToken ct);
+    Task<Declaration?> GetAsync(Guid id, CancellationToken ct);
+    Task<IReadOnlyList<Declaration>> ListAsync(CancellationToken ct);
+}
