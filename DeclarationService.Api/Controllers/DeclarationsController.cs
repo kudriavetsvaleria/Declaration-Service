@@ -1,4 +1,5 @@
-﻿using DeclarationService.Application.Abstractions;
+﻿using DeclarationService.Api.Contracts;
+using DeclarationService.Application.Abstractions;
 using DeclarationService.Application.Declarations;
 using DeclarationService.Domain.Entities;
 using Microsoft.AspNetCore.Mvc;
@@ -49,4 +50,33 @@ public class DeclarationsController : ControllerBase
 
     private static DeclarationDto ToDto(Declaration d) =>
         new(d.Id, d.TaxYear, d.CountryCode, d.Status, d.CreatedAtUtc);
+
+    [HttpPut("{id:guid}")]
+    public async Task<IActionResult> Update(Guid id, [FromBody] UpdateDeclarationRequest request, CancellationToken ct)
+    {
+        var existing = await _repo.GetAsync(id, ct);
+        if (existing is null) return NotFound();
+
+        existing.TaxYear = request.TaxYear;
+        existing.CountryCode = request.CountryCode;
+
+        // понадобится метод UpdateAsync в репозитории — добавим ниже
+        await _repo.UpdateAsync(existing, ct);
+
+        return Ok(existing);
+    }
+
+    [HttpPost("{id:guid}/submit")]
+    public async Task<IActionResult> Submit(Guid id, CancellationToken ct)
+    {
+        var existing = await _repo.GetAsync(id, ct);
+        if (existing is null) return NotFound();
+
+        existing.Status = "Submitted";
+        await _repo.UpdateAsync(existing, ct);
+
+        return Ok(existing);
+    }
+
+
 }

@@ -64,4 +64,17 @@ public class EfDeclarationRepository : IDeclarationRepository
             CreatedAtUtc = x.CreatedAtUtc
         }).ToList();
     }
+
+    public async Task UpdateAsync(Declaration declaration, CancellationToken ct)
+    {
+        var entity = await _db.Declarations.FirstOrDefaultAsync(x => x.Id == declaration.Id, ct);
+        if (entity is null) return;
+
+        entity.TaxYear = declaration.TaxYear;
+        entity.CountryCode = declaration.CountryCode;
+        entity.Status = declaration.Status;
+
+        await _db.SaveChangesAsync(ct);
+    }
+
 }

@@ -7,4 +7,6 @@ public interface IDeclarationRepository
     Task<Declaration> AddAsync(Declaration declaration, CancellationToken ct);
     Task<Declaration?> GetAsync(Guid id, CancellationToken ct);
     Task<IReadOnlyList<Declaration>> ListAsync(CancellationToken ct);
+    Task UpdateAsync(Declaration declaration, CancellationToken ct);
+
 }
