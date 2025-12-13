@@ -21,7 +21,7 @@ public class EfDeclarationRepository : IDeclarationRepository
             Id = declaration.Id,
             TaxYear = declaration.TaxYear,
             CountryCode = declaration.CountryCode,
-            Status = declaration.Status,
+            Status = declaration.Status.ToString(),
             CreatedAtUtc = declaration.CreatedAtUtc
         };
 
@@ -44,7 +44,7 @@ public class EfDeclarationRepository : IDeclarationRepository
             Id = x.Id,
             TaxYear = x.TaxYear,
             CountryCode = x.CountryCode,
-            Status = x.Status,
+            Status = Enum.TryParse<DeclarationStatus>(x.Status, out var status) ? status : DeclarationStatus.Draft,
             CreatedAtUtc = x.CreatedAtUtc
         };
     }
@@ -60,7 +60,7 @@ public class EfDeclarationRepository : IDeclarationRepository
             Id = x.Id,
             TaxYear = x.TaxYear,
             CountryCode = x.CountryCode,
-            Status = x.Status,
+            Status = Enum.TryParse<DeclarationStatus>(x.Status, out var status) ? status : DeclarationStatus.Draft,
             CreatedAtUtc = x.CreatedAtUtc
         }).ToList();
     }
@@ -72,7 +72,7 @@ public class EfDeclarationRepository : IDeclarationRepository
 
         entity.TaxYear = declaration.TaxYear;
         entity.CountryCode = declaration.CountryCode;
-        entity.Status = declaration.Status;
+        entity.Status = declaration.Status.ToString();
 
         await _db.SaveChangesAsync(ct);
     }

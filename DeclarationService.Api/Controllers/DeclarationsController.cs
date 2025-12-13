@@ -1,8 +1,7 @@
-﻿using DeclarationService.Api.Contracts;
-using DeclarationService.Application.Abstractions;
-using DeclarationService.Application.Declarations;
-using DeclarationService.Domain.Entities;
+﻿using DeclarationService.Application.Declarations;
+using DeclarationService.Application.Services;
 using Microsoft.AspNetCore.Mvc;
+using Contracts = DeclarationService.Api.Contracts;
 
 namespace DeclarationService.Api.Controllers;
 
@@ -10,73 +9,91 @@ namespace DeclarationService.Api.Controllers;
 [Route("api/v1/declarations")]
 public class DeclarationsController : ControllerBase
 {
-    private readonly IDeclarationRepository _repo;
+    private readonly IDeclarationService _service;
 
-    public DeclarationsController(IDeclarationRepository repo)
+    public DeclarationsController(IDeclarationService service)
     {
-        _repo = repo;
+        _service = service;
     }
 
     [HttpPost]
+    [ProducesResponseType(typeof(DeclarationDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<DeclarationDto>> Create(
-        [FromBody] CreateDeclarationRequest request,
+        [FromBody] Contracts.CreateDeclarationRequest request,
         CancellationToken ct)
     {
-        var decl = new Declaration
+        var appRequest = new CreateDeclarationRequest(
+            request.TaxYear,
+            request.CountryCode
+        );
+        try
         {
-            TaxYear = request.TaxYear,
-            CountryCode = request.CountryCode
-        };
-
-        var created = await _repo.AddAsync(decl, ct);
-
-        return Ok(ToDto(created));
+            var result = await _service.CreateAsync(appRequest, ct);
+            return Ok(result);
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
     }
 
     [HttpGet("{id:guid}")]
+    [ProducesResponseType(typeof(DeclarationDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<DeclarationDto>> Get(Guid id, CancellationToken ct)
     {
-        var item = await _repo.GetAsync(id, ct);
+        var item = await _service.GetByIdAsync(id, ct);
         if (item is null) return NotFound();
-        return Ok(ToDto(item));
+        return Ok(item);
     }
 
     [HttpGet]
+    [ProducesResponseType(typeof(IReadOnlyList<DeclarationDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<DeclarationDto>>> List(CancellationToken ct)
     {
-        var items = await _repo.ListAsync(ct);
-        return Ok(items.Select(ToDto).ToList());
+        var items = await _service.ListAsync(ct);
+        return Ok(items);
     }
 
-    private static DeclarationDto ToDto(Declaration d) =>
-        new(d.Id, d.TaxYear, d.CountryCode, d.Status, d.CreatedAtUtc);
-
     [HttpPut("{id:guid}")]
-    public async Task<IActionResult> Update(Guid id, [FromBody] UpdateDeclarationRequest request, CancellationToken ct)
+    [ProducesResponseType(typeof(DeclarationDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<DeclarationDto>> Update(
+        Guid id,
+        [FromBody] Contracts.UpdateDeclarationRequest request,
+        CancellationToken ct)
     {
-        var existing = await _repo.GetAsync(id, ct);
-        if (existing is null) return NotFound();
-
-        existing.TaxYear = request.TaxYear;
-        existing.CountryCode = request.CountryCode;
-
-        // понадобится метод UpdateAsync в репозитории — добавим ниже
-        await _repo.UpdateAsync(existing, ct);
-
-        return Ok(existing);
+        try
+        {
+            var appRequest = new UpdateDeclarationRequest(
+                request.TaxYear,
+                request.CountryCode
+            );
+            var result = await _service.UpdateAsync(id, appRequest, ct);
+            return Ok(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
     }
 
     [HttpPost("{id:guid}/submit")]
-    public async Task<IActionResult> Submit(Guid id, CancellationToken ct)
+    [ProducesResponseType(typeof(DeclarationDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<DeclarationDto>> Submit(Guid id, CancellationToken ct)
     {
-        var existing = await _repo.GetAsync(id, ct);
-        if (existing is null) return NotFound();
-
-        existing.Status = "Submitted";
-        await _repo.UpdateAsync(existing, ct);
-
-        return Ok(existing);
+        try
+        {
+            var result = await _service.SubmitAsync(id, ct);
+            return Ok(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
     }
-
-
 }

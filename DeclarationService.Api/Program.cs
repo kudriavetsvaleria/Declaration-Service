@@ -1,9 +1,14 @@
 ﻿using DeclarationService.Application.Abstractions;
+<<<<<<< HEAD
 using System.Diagnostics;
+=======
+using DeclarationService.Application.Services;
+>>>>>>> f663ad5 (Improved error handling)
 using DeclarationService.Infrastructure.Persistence;
 using DeclarationService.Infrastructure.Persistence.Repositories;
 using DeclarationService.Infrastructure.Endpoints;
 using Microsoft.EntityFrameworkCore;
+using AppServices = DeclarationService.Application.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -34,9 +39,10 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 );
 
 // =======================
-// DI (репозитории)
+// DI (репозитории и сервисы)
 // =======================
 builder.Services.AddScoped<IDeclarationRepository, EfDeclarationRepository>();
+builder.Services.AddScoped<IDeclarationService, AppServices.DeclarationService>();
 
 var app = builder.Build();
 
@@ -56,6 +62,7 @@ app.UseHttpsRedirection();
 
 app.UseCors("Frontend");
 
+<<<<<<< HEAD
 // Простой корневой эндпоинт для проверки доступности сервиса
 app.MapGet("/", () => Results.Text("Declaration Service is running"));
 
@@ -63,6 +70,10 @@ app.MapGet("/", () => Results.Text("Declaration Service is running"));
 app.MapHealthEndpoint();
 app.MapPrometheusEndpoint(appStartUtc);
 app.MapUpEndpoint(appStartUtc);
+=======
+// Global exception handler
+app.UseMiddleware<DeclarationService.Api.Middleware.GlobalExceptionHandlerMiddleware>();
+>>>>>>> f663ad5 (Improved error handling)
 
 app.MapControllers();
 
