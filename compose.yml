@@ -32,8 +32,6 @@ services:
       # Строка подключения к PostgreSQL. 'db' - это имя сервиса из этого же файла
       ConnectionStrings__DefaultConnection: "Host=db;Port=5432;Database=DeclarationDb;Username=postgres;Password=${DB_PASSWORD}"
     # Ограничения ресурсов
-    # Примечание: 'deploy.resources' применяется в Docker Swarm; 'mem_limit' может работать
-    # в обычном docker-compose, но ограничение диска через storage_opt поддерживается не всеми драйверами.
     mem_limit: 512m
     deploy:
       resources:
@@ -57,7 +55,10 @@ services:
     depends_on:
       - db
     entrypoint: ["/bin/bash", "-c", "dotnet tool install --global dotnet-ef --version 8.0.0 || true && export PATH=~/.dotnet/tools:$PATH && dotnet restore DeclarationService.sln/DeclarationService.sln && dotnet ef database update --project DeclarationService.Infrastructure --startup-project DeclarationService.Api --context AppDbContext"]
-    restart: unless-stopped
+    restart: "no"
+    profiles:
+      - "donotstart"
+    init: true
 
 volumes:
   # Определяем именованный том для данных PostgreSQL
