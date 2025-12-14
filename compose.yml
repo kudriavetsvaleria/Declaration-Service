@@ -33,6 +33,21 @@ services:
     depends_on:
       - db
 
+  # Временный сервис для применения миграций внутри контейнера (использует .NET SDK)
+  migrator:
+    image: mcr.microsoft.com/dotnet/sdk:8.0
+    container_name: declarationservice-migrator
+    working_dir: /src
+    volumes:
+      - ./:/src
+    environment:
+      # Перенаправляем переменные, чтобы строка подключения была доступна
+      DB_PASSWORD: "${DB_PASSWORD}"
+      ConnectionStrings__DefaultConnection: "Host=db;Port=5432;Database=DeclarationDb;Username=postgres;Password=${DB_PASSWORD}"
+    depends_on:
+      - db
+    entrypoint: ["/bin/bash", "-c", "dotnet tool install --global dotnet-ef --version 8.0.0 || true && export PATH=~/.dotnet/tools:$PATH && dotnet restore DeclarationService.sln/DeclarationService.sln && dotnet ef database update --project DeclarationService.Infrastructure --startup-project DeclarationService.Api --context AppDbContext"]
+
 volumes:
   # Определяем именованный том для данных PostgreSQL
   pg-data:

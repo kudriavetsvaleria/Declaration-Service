@@ -17,4 +17,5 @@ The backend provides secure authentication, data storage, validation, business l
 ## local run
 - docker compose build
 - docker compose up -d
+- docker compose run --rm migrator
 - open http://localhost:8080/
