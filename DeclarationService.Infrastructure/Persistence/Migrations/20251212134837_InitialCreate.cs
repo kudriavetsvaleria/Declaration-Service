@@ -15,11 +15,11 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
                 name: "Declarations",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    TaxYear = table.Column<int>(type: "int", nullable: false),
-                    CountryCode = table.Column<string>(type: "nvarchar(2)", maxLength: 2, nullable: false),
-                    Status = table.Column<string>(type: "nvarchar(32)", maxLength: 32, nullable: false),
-                    CreatedAtUtc = table.Column<DateTime>(type: "datetime2", nullable: false)
+                    Id = table.Column<Guid>(nullable: false),
+                    TaxYear = table.Column<int>(nullable: false),
+                    CountryCode = table.Column<string>(maxLength: 2, nullable: false),
+                    Status = table.Column<string>(maxLength: 32, nullable: false),
+                    CreatedAtUtc = table.Column<DateTime>(nullable: false)
                 },
                 constraints: table =>
                 {

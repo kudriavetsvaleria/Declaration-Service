@@ -1,21 +1,19 @@
-version: '3.8'
-
 services:
-  # Сервис базы данных SQL Server
+  # Сервис базы данных PostgreSQL
   db:
-    image: mcr.microsoft.com/mssql/server:2022-latest
+    image: postgres:17
     container_name: declarationservice-db
     environment:
-      # Обязательно для запуска образа SQL Server
-      ACCEPT_EULA: "Y"
-      # Пароль для пользователя 'sa'. Значение берется из файла .env
-      SA_PASSWORD: "${DB_PASSWORD}"
+      # Пользователь и БД для PostgreSQL
+      POSTGRES_USER: "postgres"
+      POSTGRES_PASSWORD: "${DB_PASSWORD}"
+      POSTGRES_DB: "DeclarationDb"
     ports:
-      # Пробрасываем стандартный порт SQL Server на хост-машину
-      - "1433:1433"
+      # Пробрасываем стандартный порт PostgreSQL на хост-машину
+      - "5432:5432"
     volumes:
-      # Создаем именованный том для сохранения данных БД между перезапусками
-      - mssql-data:/var/opt/mssql
+      # Том для хранения данных PostgreSQL
+      - pg-data:/var/lib/postgresql/data
 
   # Сервис вашего API
   api:
@@ -30,11 +28,11 @@ services:
     environment:
       # Устанавливаем URL, который будет слушать Kestrel внутри контейнера
       ASPNETCORE_URLS: "http://+:8080"
-      # Строка подключения к БД. 'db' - это имя сервиса из этого же файла
-      ConnectionStrings__DefaultConnection: "Server=db;Database=DeclarationDb;User Id=sa;Password=${DB_PASSWORD};TrustServerCertificate=True"
+      # Строка подключения к PostgreSQL. 'db' - это имя сервиса из этого же файла
+      ConnectionStrings__DefaultConnection: "Host=db;Port=5432;Database=DeclarationDb;Username=postgres;Password=${DB_PASSWORD}"
     depends_on:
       - db
 
 volumes:
-  # Определяем именованный том для данных БД
-  mssql-data:
+  # Определяем именованный том для данных PostgreSQL
+  pg-data:

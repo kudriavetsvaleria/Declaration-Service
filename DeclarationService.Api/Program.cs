@@ -23,10 +23,10 @@ builder.Services.AddCors(options =>
 });
 
 // =======================
-// DATABASE (Entity Framework + SQL Server)
+// DATABASE (Entity Framework + PostgreSQL)
 // =======================
 builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlServer(
+    options.UseNpgsql(
         builder.Configuration.GetConnectionString("DefaultConnection")
     )
 );
