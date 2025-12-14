@@ -46,6 +46,18 @@ public static class PrometheusEndpoint
                 "# HELP declaration_count Number of declarations in the database",
                 "# TYPE declaration_count gauge",
                 $"declaration_count {declarationsCount}",
+                "# HELP system_memory_total_bytes Total system memory in bytes",
+                "# TYPE system_memory_total_bytes gauge",
+                $"system_memory_total_bytes {GetTotalMemoryBytes()}",
+                "# HELP system_memory_available_bytes Available system memory in bytes",
+                "# TYPE system_memory_available_bytes gauge",
+                $"system_memory_available_bytes {GetAvailableMemoryBytes()}",
+                "# HELP system_disk_total_bytes Total disk size on root in bytes",
+                "# TYPE system_disk_total_bytes gauge",
+                $"system_disk_total_bytes {GetRootTotalBytes()}",
+                "# HELP system_disk_available_bytes Available disk space on root in bytes",
+                "# TYPE system_disk_available_bytes gauge",
+                $"system_disk_available_bytes {GetRootFreeBytes()}",
                 "# HELP system_memory_available_bytes Available system memory in bytes",
                 "# TYPE system_memory_available_bytes gauge",
                 $"system_memory_available_bytes {GetAvailableMemoryBytes()}",
@@ -107,6 +119,49 @@ public static class PrometheusEndpoint
             var root = Path.GetPathRoot(Directory.GetCurrentDirectory()) ?? "/";
             var di = new DriveInfo(root);
             return di.AvailableFreeSpace;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static long GetTotalMemoryBytes()
+    {
+        try
+        {
+            var path = "/proc/meminfo";
+            if (File.Exists(path))
+            {
+                var lines = File.ReadAllLines(path);
+                foreach (var line in lines)
+                {
+                    if (line.StartsWith("MemTotal:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var parts = line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                        if (parts.Length >= 2 && long.TryParse(parts[1], out var kb))
+                        {
+                            return kb * 1024; // KB to bytes
+                        }
+                    }
+                }
+            }
+
+            return 0;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static long GetRootTotalBytes()
+    {
+        try
+        {
+            var root = Path.GetPathRoot(Directory.GetCurrentDirectory()) ?? "/";
+            var di = new DriveInfo(root);
+            return di.TotalSize;
         }
         catch
         {
