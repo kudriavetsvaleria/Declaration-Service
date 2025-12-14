@@ -1,0 +1,40 @@
+version: '3.8'
+
+services:
+  # Сервис базы данных SQL Server
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: declarationservice-db
+    environment:
+      # Обязательно для запуска образа SQL Server
+      ACCEPT_EULA: "Y"
+      # Пароль для пользователя 'sa'. Значение берется из файла .env
+      SA_PASSWORD: "${DB_PASSWORD}"
+    ports:
+      # Пробрасываем стандартный порт SQL Server на хост-машину
+      - "1433:1433"
+    volumes:
+      # Создаем именованный том для сохранения данных БД между перезапусками
+      - mssql-data:/var/opt/mssql
+
+  # Сервис вашего API
+  api:
+    container_name: declarationservice-api
+    build:
+      # Собираем образ из Dockerfile в текущей директории
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      # Пробрасываем порт 8080 хоста на порт 8080 контейнера
+      - "8080:8080"
+    environment:
+      # Устанавливаем URL, который будет слушать Kestrel внутри контейнера
+      ASPNETCORE_URLS: "http://+:8080"
+      # Строка подключения к БД. 'db' - это имя сервиса из этого же файла
+      ConnectionStrings__DefaultConnection: "Server=db;Database=DeclarationDb;User Id=sa;Password=${DB_PASSWORD};TrustServerCertificate=True"
+    depends_on:
+      - db
+
+volumes:
+  # Определяем именованный том для данных БД
+  mssql-data:

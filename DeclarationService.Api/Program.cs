@@ -51,6 +51,9 @@ app.UseHttpsRedirection();
 
 app.UseCors("Frontend");
 
+// Простой корневой эндпоинт для проверки доступности сервиса
+app.MapGet("/", () => Results.Text("Declaration Service is running"));
+
 app.MapControllers();
 
 app.Run();
