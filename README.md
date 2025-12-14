@@ -12,3 +12,9 @@ The backend provides secure authentication, data storage, validation, business l
 - **C# 12**
 - **Swagger / OpenAPI**
 - **Migrations via EF Core Tools**
+
+
+## local run
+- docker compose build
+- docker compose up -d
+- open http://localhost:8080/
