@@ -78,7 +78,14 @@ public static class PrometheusEndpoint
     {
         try
         {
-            // Linux: read /proc/meminfo and parse MemAvailable
+            var (limit, used) = ReadCGroupMemory();
+            if (limit > 0 && used >= 0)
+            {
+                var avail = limit - used;
+                return avail > 0 ? avail : 0;
+            }
+
+            // Fallback to /proc/meminfo
             var path = "/proc/meminfo";
             if (File.Exists(path))
             {
@@ -96,15 +103,8 @@ public static class PrometheusEndpoint
                 }
             }
 
-            // Fallback: try to use GC info (not the same as system available)
-            try
-            {
-                return GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
-            }
-            catch
-            {
-                return 0;
-            }
+            // Final fallback
+            return 0;
         }
         catch
         {
@@ -130,6 +130,13 @@ public static class PrometheusEndpoint
     {
         try
         {
+            var (limit, used) = ReadCGroupMemory();
+            if (limit > 0)
+            {
+                return limit;
+            }
+
+            // Fallback to /proc/meminfo
             var path = "/proc/meminfo";
             if (File.Exists(path))
             {
@@ -153,6 +160,39 @@ public static class PrometheusEndpoint
         {
             return 0;
         }
+    }
+
+    private static (long limit, long used) ReadCGroupMemory()
+    {
+        try
+        {
+            // cgroup v2 (unified)
+            var v2Max = "/sys/fs/cgroup/memory.max";
+            var v2Current = "/sys/fs/cgroup/memory.current";
+            if (File.Exists(v2Max) && File.Exists(v2Current))
+            {
+                var maxRaw = File.ReadAllText(v2Max).Trim();
+                long limit = maxRaw == "max" ? -1 : long.Parse(maxRaw);
+                var used = long.Parse(File.ReadAllText(v2Current).Trim());
+                return (limit, used);
+            }
+
+            // cgroup v1
+            var v1Limit = "/sys/fs/cgroup/memory/memory.limit_in_bytes";
+            var v1Usage = "/sys/fs/cgroup/memory/memory.usage_in_bytes";
+            if (File.Exists(v1Limit) && File.Exists(v1Usage))
+            {
+                var limit = long.Parse(File.ReadAllText(v1Limit).Trim());
+                var used = long.Parse(File.ReadAllText(v1Usage).Trim());
+                return (limit, used);
+            }
+        }
+        catch
+        {
+            // ignore
+        }
+
+        return (-1, -1);
     }
 
     private static long GetRootTotalBytes()
