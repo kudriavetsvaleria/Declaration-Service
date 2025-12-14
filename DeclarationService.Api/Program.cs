@@ -1,6 +1,8 @@
 ﻿using DeclarationService.Application.Abstractions;
+using System.Diagnostics;
 using DeclarationService.Infrastructure.Persistence;
 using DeclarationService.Infrastructure.Persistence.Repositories;
+using DeclarationService.Infrastructure.Endpoints;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -38,6 +40,9 @@ builder.Services.AddScoped<IDeclarationRepository, EfDeclarationRepository>();
 
 var app = builder.Build();
 
+// Время старта приложения для метрик
+var appStartUtc = DateTime.UtcNow;
+
 // =======================
 // MIDDLEWARE
 // =======================
@@ -53,6 +58,11 @@ app.UseCors("Frontend");
 
 // Простой корневой эндпоинт для проверки доступности сервиса
 app.MapGet("/", () => Results.Text("Declaration Service is running"));
+
+// Map health, metrics and up endpoints from infrastructure layer (checks DB availability)
+app.MapHealthEndpoint();
+app.MapPrometheusEndpoint(appStartUtc);
+app.MapUpEndpoint(appStartUtc);
 
 app.MapControllers();
 

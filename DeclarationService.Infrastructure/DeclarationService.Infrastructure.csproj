@@ -20,6 +20,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\DeclarationService.Application\DeclarationService.Application.csproj" />
     <ProjectReference Include="..\DeclarationService.Domain\DeclarationService.Domain.csproj" />
   </ItemGroup>
