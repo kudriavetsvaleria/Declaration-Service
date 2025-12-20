@@ -1,0 +1,65 @@
+services:
+  # Сервис базы данных PostgreSQL
+  db:
+    image: postgres:17
+    container_name: declarationservice-db
+    restart: unless-stopped
+    environment:
+      # Пользователь и БД для PostgreSQL
+      POSTGRES_USER: "postgres"
+      POSTGRES_PASSWORD: "${DB_PASSWORD}"
+      POSTGRES_DB: "DeclarationDb"
+    ports:
+      # Пробрасываем стандартный порт PostgreSQL на хост-машину
+      - "5432:5432"
+    volumes:
+      # Том для хранения данных PostgreSQL
+      - pg-data:/var/lib/postgresql/data
+
+  # Сервис вашего API
+  api:
+    container_name: declarationservice-api
+    build:
+      # Собираем образ из Dockerfile в текущей директории
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      # Пробрасываем порт 8080 хоста на порт 8080 контейнера
+      - "8080:8080"
+    environment:
+      # Устанавливаем URL, который будет слушать Kestrel внутри контейнера
+      ASPNETCORE_URLS: "http://+:8080"
+      # Строка подключения к PostgreSQL. 'db' - это имя сервиса из этого же файла
+      ConnectionStrings__DefaultConnection: "Host=db;Port=5432;Database=DeclarationDb;Username=postgres;Password=${DB_PASSWORD}"
+    # Ограничения ресурсов
+    mem_limit: 512m
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    restart: unless-stopped
+    depends_on:
+      - db
+
+  # Временный сервис для применения миграций внутри контейнера (использует .NET SDK)
+  migrator:
+    image: mcr.microsoft.com/dotnet/sdk:8.0
+    container_name: declarationservice-migrator
+    working_dir: /src
+    volumes:
+      - ./:/src
+    environment:
+      # Перенаправляем переменные, чтобы строка подключения была доступна
+      DB_PASSWORD: "${DB_PASSWORD}"
+      ConnectionStrings__DefaultConnection: "Host=db;Port=5432;Database=DeclarationDb;Username=postgres;Password=${DB_PASSWORD}"
+    depends_on:
+      - db
+    entrypoint: ["/bin/bash", "-c", "dotnet tool install --global dotnet-ef --version 8.0.0 || true && export PATH=~/.dotnet/tools:$PATH && dotnet restore DeclarationService.sln/DeclarationService.sln && dotnet ef database update --project DeclarationService.Infrastructure --startup-project DeclarationService.Api --context AppDbContext"]
+    restart: "no"
+    profiles:
+      - "donotstart"
+    init: true
+
+volumes:
+  # Определяем именованный том для данных PostgreSQL
+  pg-data:

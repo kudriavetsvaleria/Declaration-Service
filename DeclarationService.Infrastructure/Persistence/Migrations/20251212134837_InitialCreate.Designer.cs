@@ -20,36 +20,28 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "8.0.22")
-                .HasAnnotation("Relational:MaxIdentifierLength", 128);
-
-            SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
+                .HasAnnotation("ProductVersion", "8.0.22");
 
             modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.DeclarationEntity", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
+                        .ValueGeneratedOnAdd();
 
                     b.Property<string>("CountryCode")
                         .IsRequired()
-                        .HasMaxLength(2)
-                        .HasColumnType("nvarchar(2)");
+                        .HasMaxLength(2);
 
-                    b.Property<DateTime>("CreatedAtUtc")
-                        .HasColumnType("datetime2");
+                    b.Property<DateTime>("CreatedAtUtc");
 
                     b.Property<string>("Status")
                         .IsRequired()
-                        .HasMaxLength(32)
-                        .HasColumnType("nvarchar(32)");
+                        .HasMaxLength(32);
 
-                    b.Property<int>("TaxYear")
-                        .HasColumnType("int");
+                    b.Property<int>("TaxYear");
 
                     b.HasKey("Id");
 
-                    b.ToTable("Declarations", (string)null);
+                    b.ToTable("Declarations");
                 });
 #pragma warning restore 612, 618
         }

@@ -1,6 +1,8 @@
 ﻿using DeclarationService.Application.Abstractions;
+using System.Diagnostics;
 using DeclarationService.Infrastructure.Persistence;
 using DeclarationService.Infrastructure.Persistence.Repositories;
+using DeclarationService.Infrastructure.Endpoints;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -23,10 +25,10 @@ builder.Services.AddCors(options =>
 });
 
 // =======================
-// DATABASE (Entity Framework + SQL Server)
+// DATABASE (Entity Framework + PostgreSQL)
 // =======================
 builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlServer(
+    options.UseNpgsql(
         builder.Configuration.GetConnectionString("DefaultConnection")
     )
 );
@@ -37,6 +39,9 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 builder.Services.AddScoped<IDeclarationRepository, EfDeclarationRepository>();
 
 var app = builder.Build();
+
+// Время старта приложения для метрик
+var appStartUtc = DateTime.UtcNow;
 
 // =======================
 // MIDDLEWARE
@@ -50,6 +55,14 @@ if (app.Environment.IsDevelopment())
 app.UseHttpsRedirection();
 
 app.UseCors("Frontend");
+
+// Простой корневой эндпоинт для проверки доступности сервиса
+app.MapGet("/", () => Results.Text("Declaration Service is running"));
+
+// Map health, metrics and up endpoints from infrastructure layer (checks DB availability)
+app.MapHealthEndpoint();
+app.MapPrometheusEndpoint(appStartUtc);
+app.MapUpEndpoint(appStartUtc);
 
 app.MapControllers();
 
