@@ -1,0 +1,20 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Docker: .NET Attach (Compose)",
+            "type": "docker-coreclr",
+            "request": "attach",
+            "platform": "netCore",
+            "sourceFileMap": {
+                "/src": "${workspaceFolder}"
+            },
+            "processName": "dotnet",
+            "dockerCompose": {
+                "project": "compose.yml",
+                "service": "api",
+                "run": [ "up", "--build" ]
+            }
+        }
+    ]
+}
