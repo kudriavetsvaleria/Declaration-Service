@@ -1,4 +1,4 @@
-﻿using DeclarationService.Application.Abstractions;
+using DeclarationService.Application.Abstractions;
 using DeclarationService.Domain.Entities;
 using DeclarationService.Infrastructure.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -19,10 +19,13 @@ public class EfDeclarationRepository : IDeclarationRepository
         var entity = new DeclarationEntity
         {
             Id = declaration.Id,
+            UserId = declaration.UserId,
             TaxYear = declaration.TaxYear,
             CountryCode = declaration.CountryCode,
             Status = declaration.Status.ToString(),
-            CreatedAtUtc = declaration.CreatedAtUtc
+            CreatedAtUtc = declaration.CreatedAtUtc,
+            UpdatedAtUtc = declaration.UpdatedAtUtc,
+            SubmittedAtUtc = declaration.SubmittedAtUtc
         };
 
         _db.Declarations.Add(entity);
@@ -30,7 +33,6 @@ public class EfDeclarationRepository : IDeclarationRepository
 
         return declaration;
     }
-
 
     public async Task<Declaration?> GetAsync(Guid id, CancellationToken ct)
     {
@@ -42,10 +44,13 @@ public class EfDeclarationRepository : IDeclarationRepository
         return new Declaration
         {
             Id = x.Id,
+            UserId = x.UserId,
             TaxYear = x.TaxYear,
             CountryCode = x.CountryCode,
             Status = Enum.TryParse<DeclarationStatus>(x.Status, out var status) ? status : DeclarationStatus.Draft,
-            CreatedAtUtc = x.CreatedAtUtc
+            CreatedAtUtc = x.CreatedAtUtc,
+            UpdatedAtUtc = x.UpdatedAtUtc,
+            SubmittedAtUtc = x.SubmittedAtUtc
         };
     }
 
@@ -58,10 +63,33 @@ public class EfDeclarationRepository : IDeclarationRepository
         return items.Select(x => new Declaration
         {
             Id = x.Id,
+            UserId = x.UserId,
             TaxYear = x.TaxYear,
             CountryCode = x.CountryCode,
             Status = Enum.TryParse<DeclarationStatus>(x.Status, out var status) ? status : DeclarationStatus.Draft,
-            CreatedAtUtc = x.CreatedAtUtc
+            CreatedAtUtc = x.CreatedAtUtc,
+            UpdatedAtUtc = x.UpdatedAtUtc,
+            SubmittedAtUtc = x.SubmittedAtUtc
+        }).ToList();
+    }
+
+    public async Task<IReadOnlyList<Declaration>> ListByUserIdAsync(Guid userId, CancellationToken ct)
+    {
+        var items = await _db.Declarations.AsNoTracking()
+            .Where(x => x.UserId == userId)
+            .OrderByDescending(x => x.CreatedAtUtc)
+            .ToListAsync(ct);
+
+        return items.Select(x => new Declaration
+        {
+            Id = x.Id,
+            UserId = x.UserId,
+            TaxYear = x.TaxYear,
+            CountryCode = x.CountryCode,
+            Status = Enum.TryParse<DeclarationStatus>(x.Status, out var status) ? status : DeclarationStatus.Draft,
+            CreatedAtUtc = x.CreatedAtUtc,
+            UpdatedAtUtc = x.UpdatedAtUtc,
+            SubmittedAtUtc = x.SubmittedAtUtc
         }).ToList();
     }
 
@@ -73,8 +101,10 @@ public class EfDeclarationRepository : IDeclarationRepository
         entity.TaxYear = declaration.TaxYear;
         entity.CountryCode = declaration.CountryCode;
         entity.Status = declaration.Status.ToString();
+        entity.UpdatedAtUtc = DateTime.UtcNow;
+        entity.SubmittedAtUtc = declaration.SubmittedAtUtc;
 
         await _db.SaveChangesAsync(ct);
     }
-
 }
+

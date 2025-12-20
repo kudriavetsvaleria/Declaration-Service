@@ -2,28 +2,13 @@
 
 Backend API для системы заполнения налоговых деклараций.
 
-<<<<<<< HEAD
-## 🛠 Tech Stack
-- **.NET 8 / ASP.NET Core Web API**
-- **Entity Framework Core**
-- **SQL Server** (Express/Developer or cloud-hosted)
-- **C# 12**
-- **Swagger / OpenAPI**
-- **Migrations via EF Core Tools**
-
-
-## local run
-- docker compose build
-- docker compose up -d
-- docker compose run --rm migrator
-- open http://localhost:8080/
-=======
 ## Технологии
 
 - .NET 8.0
 - ASP.NET Core
 - Entity Framework Core
-- SQL Server
+- PostgreSQL
+- Docker
 
 ## Структура проекта
 
@@ -37,22 +22,29 @@ DeclarationService.Infrastructure/# Слой инфраструктуры (EF, �
 ## Настройка
 
 1. Установите .NET 8.0 SDK
-2. Настройте строку подключения в `appsettings.json`:
+2. Убедитесь, что PostgreSQL запущен (локально или через Docker).
+3. Настройте строку подключения в `appsettings.json`:
    ```json
    {
      "ConnectionStrings": {
-       "DefaultConnection": "Server=(localdb)\\MSSQLLocalDB;Database=DeclarationServiceDb;Trusted_Connection=True;TrustServerCertificate=True;"
+       "DefaultConnection": "Host=localhost;Port=5432;Database=DeclarationServiceDb;Username=postgres;Password=postgres;"
      }
    }
    ```
 
-3. Примените миграции:
+4. Примените миграции:
    ```bash
    dotnet ef database update --project DeclarationService.Infrastructure --startup-project DeclarationService.Api
    ```
 
 ## Запуск
 
+В корневой папке (где docker-compose.yml):
+```bash
+docker compose up -d --build
+```
+
+Или локально только API:
 ```bash
 cd DeclarationService.Api
 dotnet run
@@ -75,4 +67,3 @@ Swagger UI: `http://localhost:5069/swagger`
 ## Архитектура
 
 См. [ARCHITECTURE.md](./ARCHITECTURE.md) для подробного описания архитектуры.
->>>>>>> f663ad5 (Improved error handling)

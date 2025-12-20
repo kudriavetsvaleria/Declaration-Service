@@ -13,12 +13,25 @@ public class DeclarationService : IDeclarationService
         _repository = repository;
     }
 
-    public async Task<DeclarationDto> CreateAsync(CreateDeclarationRequest request, CancellationToken ct)
+    public async Task<DeclarationDto> CreateAsync(Guid userId, CreateDeclarationRequest request, CancellationToken ct)
     {
+        // Валідація коду країни
+        if (string.IsNullOrWhiteSpace(request.CountryCode) || request.CountryCode.Length != 2)
+        {
+            throw new ArgumentException("Код країни має містити рівно 2 літери");
+        }
+
+        // Валідація року
+        if (request.TaxYear < 2000 || request.TaxYear > 2100)
+        {
+            throw new ArgumentException("Рік має бути в діапазоні 2000–2100");
+        }
+
         var declaration = new Declaration
         {
+            UserId = userId,
             TaxYear = request.TaxYear,
-            CountryCode = request.CountryCode,
+            CountryCode = request.CountryCode.ToUpperInvariant(),
             Status = DeclarationStatus.Draft
         };
 
@@ -26,53 +39,104 @@ public class DeclarationService : IDeclarationService
         return ToDto(created);
     }
 
-    public async Task<DeclarationDto?> GetByIdAsync(Guid id, CancellationToken ct)
+    public async Task<DeclarationDto?> GetByIdAsync(Guid id, Guid userId, bool isAdmin, CancellationToken ct)
     {
         var declaration = await _repository.GetAsync(id, ct);
-        return declaration is null ? null : ToDto(declaration);
+        if (declaration is null)
+        {
+            return null;
+        }
+
+        // Перевірка доступу: адмін може бачити всі декларації, звичайний користувач - тільки свої
+        if (!isAdmin && declaration.UserId != userId)
+        {
+            return null;
+        }
+
+        return ToDto(declaration);
     }
 
-    public async Task<IReadOnlyList<DeclarationDto>> ListAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<DeclarationDto>> ListAsync(Guid userId, bool isAdmin, CancellationToken ct)
     {
-        var declarations = await _repository.ListAsync(ct);
+        IReadOnlyList<Declaration> declarations;
+        if (isAdmin)
+        {
+            declarations = await _repository.ListAsync(ct);
+        }
+        else
+        {
+            declarations = await _repository.ListByUserIdAsync(userId, ct);
+        }
+
         return declarations.Select(ToDto).ToList();
     }
 
-    public async Task<DeclarationDto> UpdateAsync(Guid id, UpdateDeclarationRequest request, CancellationToken ct)
+    public async Task<DeclarationDto> UpdateAsync(Guid id, Guid userId, bool isAdmin, UpdateDeclarationRequest request, CancellationToken ct)
     {
         var existing = await _repository.GetAsync(id, ct);
         if (existing is null)
         {
-            throw new InvalidOperationException($"Declaration with id {id} not found");
+            throw new InvalidOperationException($"Декларацію з id {id} не знайдено");
         }
 
-        // Нельзя обновлять завершенные декларации
+        // Перевірка доступу
+        if (!isAdmin && existing.UserId != userId)
+        {
+            throw new UnauthorizedAccessException("Немає доступу до цієї декларації");
+        }
+
+        // Не можна оновлювати завершені або відправлені декларації
         if (existing.Status == DeclarationStatus.Completed)
         {
-            throw new InvalidOperationException("Cannot update a completed declaration");
+            throw new InvalidOperationException("Неможливо оновити завершену декларацію");
+        }
+
+        if (existing.Status == DeclarationStatus.Submitted)
+        {
+            throw new InvalidOperationException("Неможливо оновити відправлену декларацію");
         }
 
         existing.TaxYear = request.TaxYear;
         existing.CountryCode = request.CountryCode;
+        existing.UpdatedAtUtc = DateTime.UtcNow;
 
         await _repository.UpdateAsync(existing, ct);
         return ToDto(existing);
     }
 
-    public async Task<DeclarationDto> SubmitAsync(Guid id, CancellationToken ct)
+    public async Task<DeclarationDto> SubmitAsync(Guid id, Guid userId, bool isAdmin, CancellationToken ct)
     {
         var existing = await _repository.GetAsync(id, ct);
         if (existing is null)
         {
-            throw new InvalidOperationException($"Declaration with id {id} not found");
+            throw new InvalidOperationException($"Декларацію з id {id} не знайдено");
         }
 
-        existing.Status = DeclarationStatus.Completed;
+        // Перевірка доступу
+        if (!isAdmin && existing.UserId != userId)
+        {
+            throw new UnauthorizedAccessException("Немає доступу до цієї декларації");
+        }
+
+        // Перевірка, що декларація ще не завершена або відправлена
+        if (existing.Status == DeclarationStatus.Completed)
+        {
+            throw new InvalidOperationException("Декларація вже завершена");
+        }
+
+        if (existing.Status == DeclarationStatus.Submitted)
+        {
+            throw new InvalidOperationException("Декларація вже відправлена");
+        }
+
+        existing.Status = DeclarationStatus.Submitted;
+        existing.SubmittedAtUtc = DateTime.UtcNow;
+        existing.UpdatedAtUtc = DateTime.UtcNow;
         await _repository.UpdateAsync(existing, ct);
         return ToDto(existing);
     }
 
     private static DeclarationDto ToDto(Declaration declaration) =>
-        new(declaration.Id, declaration.TaxYear, declaration.CountryCode, declaration.Status.ToString(), declaration.CreatedAtUtc);
+        new(declaration.Id, declaration.UserId, declaration.TaxYear, declaration.CountryCode, declaration.Status.ToString(), declaration.CreatedAtUtc, declaration.UpdatedAtUtc, declaration.SubmittedAtUtc);
 }
 
