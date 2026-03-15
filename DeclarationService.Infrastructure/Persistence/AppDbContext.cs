@@ -93,7 +93,7 @@ public class AppDbContext : DbContext
 
             e.Property(x => x.RegistrationDate)
                 .IsRequired()
-                .HasDefaultValueSql("GETUTCDATE()")
+                .HasDefaultValueSql("NOW()")
                 .HasComment("Дата регистрации");
 
             e.Property(x => x.Role)
@@ -171,7 +171,7 @@ public class AppDbContext : DbContext
 
             e.Property(x => x.SubmissionDate)
                 .IsRequired()
-                .HasDefaultValueSql("GETUTCDATE()")
+                .HasDefaultValueSql("NOW()")
                 .HasComment("Дата подачи декларации");
 
             e.Property(x => x.Status)
@@ -243,7 +243,7 @@ public class AppDbContext : DbContext
 
             e.Property(x => x.CalculationDate)
                 .IsRequired()
-                .HasDefaultValueSql("GETUTCDATE()")
+                .HasDefaultValueSql("NOW()")
                 .HasComment("Дата расчёта");
 
             e.Property(x => x.TaxYear)
@@ -389,7 +389,7 @@ public class AppDbContext : DbContext
 
             e.Property(x => x.CreatedAtUtc)
                 .IsRequired()
-                .HasDefaultValueSql("GETUTCDATE()");
+                .HasDefaultValueSql("NOW()");
 
             e.HasIndex(x => x.UserId)
                 .HasDatabaseName("IX_Declarations_UserId");

@@ -4,6 +4,7 @@ using DeclarationService.Application.Services;
 using DeclarationService.Infrastructure.Persistence;
 using DeclarationService.Infrastructure.Persistence.Repositories;
 using DeclarationService.Infrastructure.Endpoints;
+using DeclarationService.Api.Infrastructure;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -105,6 +106,31 @@ builder.Services.AddScoped<IAuthService, AppServices.AuthService>();
 
 var app = builder.Build();
 
+static async Task<bool> HasCoreTablesAsync(AppDbContext db)
+{
+    try
+    {
+        await db.Database.OpenConnectionAsync();
+        await using var cmd = db.Database.GetDbConnection().CreateCommand();
+        cmd.CommandText = """
+            SELECT
+                to_regclass('public."Users"') IS NOT NULL
+                AND to_regclass('public."Countries"') IS NOT NULL
+                AND to_regclass('public."Declarations"') IS NOT NULL;
+            """;
+        var result = await cmd.ExecuteScalarAsync();
+        return result is bool ok && ok;
+    }
+    catch
+    {
+        return false;
+    }
+    finally
+    {
+        await db.Database.CloseConnectionAsync();
+    }
+}
+
 // Время старта приложения для метрик
 var appStartUtc = DateTime.UtcNow;
 
@@ -124,8 +150,48 @@ if (app.Environment.IsDevelopment())
         catch (Exception ex)
         {
             Console.WriteLine($"Error applying migrations: {ex.Message}");
-            // Continue anyway - might be connection issue
+            // Fallback for local PostgreSQL setups where old migrations are provider-incompatible.
+            try
+            {
+                db.Database.EnsureCreated();
+                Console.WriteLine("Database schema created with EnsureCreated fallback.");
+            }
+            catch (Exception ensureEx)
+            {
+                Console.WriteLine($"EnsureCreated fallback failed: {ensureEx.Message}");
+            }
         }
+
+        // If migration history exists but base tables are missing, rebuild schema for local dev.
+        if (!await HasCoreTablesAsync(db))
+        {
+            Console.WriteLine("Core tables are missing. Recreating local development schema...");
+            try
+            {
+                db.Database.EnsureDeleted();
+                db.Database.EnsureCreated();
+                Console.WriteLine("Development schema recreated successfully.");
+            }
+            catch (Exception recreateEx)
+            {
+                Console.WriteLine($"Failed to recreate development schema: {recreateEx.Message}");
+            }
+        }
+    }
+}
+
+// Base seed for local/dev usage: countries, admin user, and Poland test declarations.
+using (var scope = app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    try
+    {
+        await DbSeeder.SeedAsync(db);
+        Console.WriteLine("Database seed completed.");
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"Database seed failed: {ex.Message}");
     }
 }
 

@@ -1,0 +1,127 @@
+using System.Security.Cryptography;
+using System.Text;
+using DeclarationService.Infrastructure.Persistence;
+using DeclarationService.Infrastructure.Persistence.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace DeclarationService.Api.Infrastructure;
+
+public static class DbSeeder
+{
+    private const string AdminEmail = "admin@declaration.local";
+    private const string AdminPassword = "Admin123!";
+
+    public static async Task SeedAsync(AppDbContext db, CancellationToken ct = default)
+    {
+        await EnsureCountriesAsync(db, ct);
+        var adminUser = await EnsureAdminAsync(db, ct);
+        await EnsurePolandTestDeclarationsAsync(db, adminUser.UserId, ct);
+    }
+
+    private static async Task EnsureCountriesAsync(AppDbContext db, CancellationToken ct)
+    {
+        var plExists = await db.Countries.AnyAsync(c => c.CountryCode == "PL", ct);
+        if (!plExists)
+        {
+            db.Countries.Add(new CountryEntity
+            {
+                CountryId = Guid.NewGuid(),
+                CountryCode = "PL",
+                CountryName = "Poland",
+                Currency = "PLN",
+                TaxSystemType = "PROGRESSIVE",
+                IncomeTaxRates = 12m
+            });
+        }
+
+        var bgExists = await db.Countries.AnyAsync(c => c.CountryCode == "BG", ct);
+        if (!bgExists)
+        {
+            db.Countries.Add(new CountryEntity
+            {
+                CountryId = Guid.NewGuid(),
+                CountryCode = "BG",
+                CountryName = "Bulgaria",
+                Currency = "EUR",
+                TaxSystemType = "FLAT",
+                IncomeTaxRates = 10m
+            });
+        }
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    private static async Task<UserEntity> EnsureAdminAsync(AppDbContext db, CancellationToken ct)
+    {
+        var existing = await db.Users.FirstOrDefaultAsync(u => u.Email == AdminEmail, ct);
+        if (existing is not null)
+        {
+            if (existing.Role != "Admin")
+            {
+                existing.Role = "Admin";
+                existing.IsActive = true;
+                existing.EmailConfirmed = true;
+                await db.SaveChangesAsync(ct);
+            }
+
+            return existing;
+        }
+
+        var user = new UserEntity
+        {
+            UserId = Guid.NewGuid(),
+            FirstName = "System",
+            LastName = "Admin",
+            Email = AdminEmail,
+            PasswordHash = HashPassword(AdminPassword),
+            CountryCode = "PL",
+            RegistrationDate = DateTime.UtcNow,
+            Role = "Admin",
+            IsActive = true,
+            EmailConfirmed = true
+        };
+
+        db.Users.Add(user);
+        await db.SaveChangesAsync(ct);
+        return user;
+    }
+
+    private static async Task EnsurePolandTestDeclarationsAsync(AppDbContext db, Guid adminUserId, CancellationToken ct)
+    {
+        var testYears = new[] { 2024, 2023, 2022, 2021, 2020, 2019, 2018, 2017, 2016, 2015 };
+
+        foreach (var year in testYears)
+        {
+            var exists = await db.Declarations.AnyAsync(d => d.UserId == adminUserId && d.CountryCode == "PL" && d.TaxYear == year, ct);
+            if (exists) continue;
+
+            db.Declarations.Add(new DeclarationEntity
+            {
+                Id = Guid.NewGuid(),
+                UserId = adminUserId,
+                TaxYear = year,
+                CountryCode = "PL",
+                Status = year % 2 == 0 ? "Submitted" : "Draft",
+                CreatedAtUtc = DateTime.UtcNow.AddDays(-(2025 - year) * 10),
+                UpdatedAtUtc = DateTime.UtcNow.AddDays(-(2025 - year) * 9),
+                SubmittedAtUtc = year % 2 == 0 ? DateTime.UtcNow.AddDays(-(2025 - year) * 8) : null
+            });
+        }
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    private static string HashPassword(string password)
+    {
+        var salt = new byte[16];
+        using (var rng = RandomNumberGenerator.Create())
+        {
+            rng.GetBytes(salt);
+        }
+
+        using var pbkdf2 = new Rfc2898DeriveBytes(password, salt, 100000, HashAlgorithmName.SHA256);
+        var hash = pbkdf2.GetBytes(32);
+        return $"{Convert.ToBase64String(salt)}:{Convert.ToBase64String(hash)}";
+    }
+}
+
