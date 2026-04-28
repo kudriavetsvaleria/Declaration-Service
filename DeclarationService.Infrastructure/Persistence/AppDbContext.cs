@@ -14,6 +14,7 @@ public class AppDbContext : DbContext
     public DbSet<TaxCalculationEntity> TaxCalculations => Set<TaxCalculationEntity>();
     public DbSet<LanguagePreferenceEntity> LanguagePreferences => Set<LanguagePreferenceEntity>();
     public DbSet<TaxRateEntity> TaxRates => Set<TaxRateEntity>();
+    public DbSet<RefreshTokenEntity> RefreshTokens => Set<RefreshTokenEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -250,6 +251,10 @@ public class AppDbContext : DbContext
                 .IsRequired()
                 .HasComment("Налоговый год");
 
+            e.Property(x => x.CalculationSnapshot)
+                .HasColumnType("jsonb")
+                .HasComment("Full JSON snapshot of the backend tax calculation result");
+
             // Связи
             e.HasOne(x => x.User)
                 .WithMany(u => u.TaxCalculations)
@@ -362,6 +367,40 @@ public class AppDbContext : DbContext
 
             e.HasIndex(x => new { x.CountryId, x.TaxYear })
                 .HasDatabaseName("IX_TaxRates_CountryId_TaxYear");
+        });
+
+        // =======================
+        // REFRESH TOKENS TABLE
+        // =======================
+        modelBuilder.Entity<RefreshTokenEntity>(e =>
+        {
+            e.ToTable("RefreshTokens");
+            e.HasKey(x => x.Id);
+
+            e.Property(x => x.Token)
+                .HasMaxLength(64)
+                .IsRequired();
+
+            e.Property(x => x.ExpiresAtUtc).IsRequired();
+            e.Property(x => x.CreatedAtUtc).IsRequired();
+            e.Property(x => x.RevokedAtUtc);
+
+            e.Ignore(x => x.IsRevoked);
+            e.Ignore(x => x.IsExpired);
+            e.Ignore(x => x.IsActive);
+
+            e.HasOne(x => x.User)
+                .WithMany()
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_RefreshTokens_Users");
+
+            e.HasIndex(x => x.Token)
+                .IsUnique()
+                .HasDatabaseName("IX_RefreshTokens_Token");
+
+            e.HasIndex(x => x.UserId)
+                .HasDatabaseName("IX_RefreshTokens_UserId");
         });
 
         // =======================

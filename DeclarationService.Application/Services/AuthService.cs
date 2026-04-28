@@ -12,62 +12,73 @@ namespace DeclarationService.Application.Services;
 public class AuthService : IAuthService
 {
     private readonly IUserRepository _userRepository;
+    private readonly IRefreshTokenRepository _refreshTokenRepository;
     private readonly IConfiguration _configuration;
 
-    public AuthService(IUserRepository userRepository, IConfiguration configuration)
+    private static readonly TimeSpan AccessTokenLifetime = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(7);
+
+    public AuthService(
+        IUserRepository userRepository,
+        IRefreshTokenRepository refreshTokenRepository,
+        IConfiguration configuration)
     {
         _userRepository = userRepository;
+        _refreshTokenRepository = refreshTokenRepository;
         _configuration = configuration;
     }
 
-    public async Task<string> RegisterAsync(string email, string password, string firstName, string lastName, CancellationToken ct)
+    public async Task<AuthTokens> RegisterAsync(string email, string password, string firstName, string lastName, CancellationToken ct)
     {
-        // Перевірка, чи користувач вже існує
         var existingUser = await _userRepository.GetByEmailAsync(email, ct);
         if (existingUser is not null)
-        {
             throw new InvalidOperationException("Користувач з таким email вже існує");
-        }
-
-        // Хешування пароля
-        var passwordHash = HashPassword(password);
 
         var user = new User
         {
             Email = email,
-            PasswordHash = passwordHash,
+            PasswordHash = HashPassword(password),
             FirstName = firstName,
             LastName = lastName,
-            CountryCode = "PL", // Значение по умолчанию, можно будет изменить в настройках
+            CountryCode = "PL",
             RegistrationDate = DateTime.UtcNow,
             IsActive = true,
             EmailConfirmed = false
         };
 
         await _userRepository.AddAsync(user, ct);
-
-        return GenerateJwtToken(user);
+        return await IssueTokensAsync(user, ct);
     }
 
-    public async Task<string?> LoginAsync(string email, string password, CancellationToken ct)
+    public async Task<AuthTokens?> LoginAsync(string email, string password, CancellationToken ct)
     {
         var user = await _userRepository.GetByEmailAsync(email, ct);
-        if (user is null || !user.IsActive)
-        {
+        if (user is null || !user.IsActive || !VerifyPassword(password, user.PasswordHash))
             return null;
-        }
 
-        // Перевірка пароля
-        if (!VerifyPassword(password, user.PasswordHash))
-        {
-            return null;
-        }
-
-        // Оновлення часу останнього входу
         user.LastLoginAtUtc = DateTime.UtcNow;
         await _userRepository.UpdateAsync(user, ct);
+        return await IssueTokensAsync(user, ct);
+    }
 
-        return GenerateJwtToken(user);
+    public async Task<AuthTokens?> RefreshAsync(string refreshToken, CancellationToken ct)
+    {
+        var (isValid, userId) = await _refreshTokenRepository.ValidateAsync(refreshToken, ct);
+        if (!isValid)
+            return null;
+
+        var user = await _userRepository.GetByIdAsync(userId, ct);
+        if (user is null || !user.IsActive)
+            return null;
+
+        // Rotate: revoke old token before issuing new pair
+        await _refreshTokenRepository.RevokeAsync(refreshToken, ct);
+        return await IssueTokensAsync(user, ct);
+    }
+
+    public async Task RevokeRefreshTokenAsync(string refreshToken, CancellationToken ct)
+    {
+        await _refreshTokenRepository.RevokeAsync(refreshToken, ct);
     }
 
     public async Task<bool> ValidateTokenAsync(string token, CancellationToken ct)
@@ -75,20 +86,8 @@ public class AuthService : IAuthService
         try
         {
             var tokenHandler = new JwtSecurityTokenHandler();
-            var key = Encoding.UTF8.GetBytes(_configuration["Jwt:Secret"] ?? "your-secret-key-min-32-characters-long-for-security");
-            
-            tokenHandler.ValidateToken(token, new TokenValidationParameters
-            {
-                ValidateIssuerSigningKey = true,
-                IssuerSigningKey = new SymmetricSecurityKey(key),
-                ValidateIssuer = true,
-                ValidIssuer = _configuration["Jwt:Issuer"] ?? "DeclarationService",
-                ValidateAudience = true,
-                ValidAudience = _configuration["Jwt:Audience"] ?? "DeclarationService",
-                ValidateLifetime = true,
-                ClockSkew = TimeSpan.Zero
-            }, out SecurityToken validatedToken);
-
+            var key = Encoding.UTF8.GetBytes(GetJwtSecret());
+            tokenHandler.ValidateToken(token, BuildValidationParameters(key), out _);
             return true;
         }
         catch
@@ -102,25 +101,12 @@ public class AuthService : IAuthService
         try
         {
             var tokenHandler = new JwtSecurityTokenHandler();
-            var key = Encoding.UTF8.GetBytes(_configuration["Jwt:Secret"] ?? "your-secret-key-min-32-characters-long-for-security");
-            
-            var principal = tokenHandler.ValidateToken(token, new TokenValidationParameters
-            {
-                ValidateIssuerSigningKey = true,
-                IssuerSigningKey = new SymmetricSecurityKey(key),
-                ValidateIssuer = true,
-                ValidIssuer = _configuration["Jwt:Issuer"] ?? "DeclarationService",
-                ValidateAudience = true,
-                ValidAudience = _configuration["Jwt:Audience"] ?? "DeclarationService",
-                ValidateLifetime = true,
-                ClockSkew = TimeSpan.Zero
-            }, out SecurityToken validatedToken);
+            var key = Encoding.UTF8.GetBytes(GetJwtSecret());
+            var principal = tokenHandler.ValidateToken(token, BuildValidationParameters(key), out _);
 
             var userIdClaim = principal.FindFirst(ClaimTypes.NameIdentifier);
             if (userIdClaim == null || !Guid.TryParse(userIdClaim.Value, out var userId))
-            {
                 return null;
-            }
 
             return await _userRepository.GetByIdAsync(userId, ct);
         }
@@ -134,9 +120,7 @@ public class AuthService : IAuthService
     {
         var user = await _userRepository.GetByEmailAsync(email, ct);
         if (user is null)
-        {
             return false;
-        }
 
         user.EmailConfirmed = true;
         await _userRepository.UpdateAsync(user, ct);
@@ -146,24 +130,27 @@ public class AuthService : IAuthService
     public async Task<bool> ChangePasswordAsync(Guid userId, string oldPassword, string newPassword, CancellationToken ct)
     {
         var user = await _userRepository.GetByIdAsync(userId, ct);
-        if (user is null)
-        {
+        if (user is null || !VerifyPassword(oldPassword, user.PasswordHash))
             return false;
-        }
-
-        if (!VerifyPassword(oldPassword, user.PasswordHash))
-        {
-            return false;
-        }
 
         user.PasswordHash = HashPassword(newPassword);
         await _userRepository.UpdateAsync(user, ct);
         return true;
     }
 
+    private async Task<AuthTokens> IssueTokensAsync(User user, CancellationToken ct)
+    {
+        var accessToken = GenerateJwtToken(user);
+        var refreshToken = await _refreshTokenRepository.CreateAsync(
+            user.UserId,
+            DateTime.UtcNow.Add(RefreshTokenLifetime),
+            ct);
+        return new AuthTokens(accessToken, refreshToken);
+    }
+
     private string GenerateJwtToken(User user)
     {
-        var key = Encoding.UTF8.GetBytes(_configuration["Jwt:Secret"] ?? "your-secret-key-min-32-characters-long-for-security");
+        var key = Encoding.UTF8.GetBytes(GetJwtSecret());
         var tokenDescriptor = new SecurityTokenDescriptor
         {
             Subject = new ClaimsIdentity(new[]
@@ -173,84 +160,67 @@ public class AuthService : IAuthService
                 new Claim(ClaimTypes.Name, $"{user.FirstName} {user.LastName}"),
                 new Claim(ClaimTypes.Role, user.Role.ToString())
             }),
-            Expires = DateTime.UtcNow.AddDays(7),
+            Expires = DateTime.UtcNow.Add(AccessTokenLifetime),
             Issuer = _configuration["Jwt:Issuer"] ?? "DeclarationService",
             Audience = _configuration["Jwt:Audience"] ?? "DeclarationService",
-            SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256Signature)
+            SigningCredentials = new SigningCredentials(
+                new SymmetricSecurityKey(key),
+                SecurityAlgorithms.HmacSha256Signature)
         };
 
         var tokenHandler = new JwtSecurityTokenHandler();
-        var token = tokenHandler.CreateToken(tokenDescriptor);
-        return tokenHandler.WriteToken(token);
+        return tokenHandler.WriteToken(tokenHandler.CreateToken(tokenDescriptor));
     }
 
-    /// <summary>
-    /// Хешує пароль використовуючи PBKDF2 з 100,000 ітерацій (безпечний стандарт)
-    /// </summary>
+    private TokenValidationParameters BuildValidationParameters(byte[] key) => new()
+    {
+        ValidateIssuerSigningKey = true,
+        IssuerSigningKey = new SymmetricSecurityKey(key),
+        ValidateIssuer = true,
+        ValidIssuer = _configuration["Jwt:Issuer"] ?? "DeclarationService",
+        ValidateAudience = true,
+        ValidAudience = _configuration["Jwt:Audience"] ?? "DeclarationService",
+        ValidateLifetime = true,
+        ClockSkew = TimeSpan.Zero
+    };
+
+    private string GetJwtSecret() =>
+        _configuration["Jwt:Secret"]
+        ?? throw new InvalidOperationException("JWT secret is not configured.");
+
     private static string HashPassword(string password)
     {
-        // Генерація випадкової солі (16 байт = 128 біт)
         byte[] salt = new byte[16];
         using (var rng = RandomNumberGenerator.Create())
-        {
             rng.GetBytes(salt);
-        }
 
-        // PBKDF2 з 100,000 ітерацій (рекомендовано OWASP)
         using var pbkdf2 = new Rfc2898DeriveBytes(password, salt, 100000, HashAlgorithmName.SHA256);
-        byte[] hash = pbkdf2.GetBytes(32); // 32 байти = 256 біт
-
-        // Формат: salt:hash (base64)
-        return $"{Convert.ToBase64String(salt)}:{Convert.ToBase64String(hash)}";
+        return $"{Convert.ToBase64String(salt)}:{Convert.ToBase64String(pbkdf2.GetBytes(32))}";
     }
 
-    /// <summary>
-    /// Перевіряє пароль проти збереженого хешу
-    /// </summary>
     private static bool VerifyPassword(string password, string storedHash)
     {
         try
         {
-            // Розділити salt і hash
             var parts = storedHash.Split(':');
             if (parts.Length != 2)
-            {
-                // Старий формат (SHA256) - для міграції
                 return VerifyPasswordLegacy(password, storedHash);
-            }
 
             byte[] salt = Convert.FromBase64String(parts[0]);
             byte[] storedHashBytes = Convert.FromBase64String(parts[1]);
-
-            // Обчислити хеш для введеного пароля
             using var pbkdf2 = new Rfc2898DeriveBytes(password, salt, 100000, HashAlgorithmName.SHA256);
-            byte[] computedHash = pbkdf2.GetBytes(32);
-
-            // Порівняти хеші (захист від timing attacks)
-            return CryptographicOperations.FixedTimeEquals(computedHash, storedHashBytes);
+            return CryptographicOperations.FixedTimeEquals(pbkdf2.GetBytes(32), storedHashBytes);
         }
-        catch
-        {
-            return false;
-        }
+        catch { return false; }
     }
 
-    /// <summary>
-    /// Перевірка для старих паролів (SHA256) - для міграції
-    /// </summary>
     private static bool VerifyPasswordLegacy(string password, string hash)
     {
         try
         {
             using var sha256 = SHA256.Create();
-            var hashedBytes = sha256.ComputeHash(Encoding.UTF8.GetBytes(password));
-            var passwordHash = Convert.ToBase64String(hashedBytes);
-            return passwordHash == hash;
+            return Convert.ToBase64String(sha256.ComputeHash(Encoding.UTF8.GetBytes(password))) == hash;
         }
-        catch
-        {
-            return false;
-        }
+        catch { return false; }
     }
 }
-

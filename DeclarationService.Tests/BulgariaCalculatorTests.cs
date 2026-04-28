@@ -1,0 +1,221 @@
+using DeclarationService.Application.Tax.Calculators;
+using DeclarationService.Domain.Tax;
+using Xunit;
+
+namespace DeclarationService.Tests;
+
+public class BulgariaCalculatorTests
+{
+    private readonly BulgariaCalculator _calc = new();
+
+    private static TaxProfile BaseProfile() => new()
+    {
+        TaxYear = 2024,
+        ResidencePeriods = [new ResidencePeriod { Country = "BG", Start = "2024-01-01", End = "2024-12-31" }],
+        IsSelfInsured = "NO",
+        Deductions = new TaxDeductions
+        {
+            Children = [],
+            MortgageInterest = new MortgageInfo(),
+            Education = new EducationInfo(),
+            VoluntaryContributions = new VoluntaryContributionsInfo(),
+            Donations = [],
+            HomeRenovation = new HomeRenovationInfo(),
+            Spouse = new SpouseDeductionInfo(),
+            Dependents = new DependentsInfo(),
+            Medical = new MedicalInfo(),
+            Internet = new InternetInfo(),
+            Pension = new PensionInfo()
+        }
+    };
+
+    // Scenario 1: Empty profile — no income, no tax
+    [Fact]
+    public void EmptyProfile_NoIncome_ZeroTax()
+    {
+        var profile = BaseProfile();
+        profile.Incomes = [];
+
+        var result = _calc.Calculate(profile);
+
+        Assert.Equal(0m, result.TotalIncomeBGN);
+        Assert.Equal(0m, result.EstimatedTaxBGN);
+        Assert.Equal(0m, result.FinalTaxDue);
+    }
+
+    // Scenario 2: Single child deduction (6,000 BGN reduction → saves 600 BGN tax at 10%)
+    [Fact]
+    public void OneChild_ReducesTaxBy600BGN()
+    {
+        var profile = BaseProfile();
+        profile.Incomes =
+        [
+            new IncomeItem
+            {
+                Id = "i1", Category = "FREELANCE", SourceCountry = "BG",
+                GrossAmount = 30000m, Period = "YEAR", Currency = "BGN",
+                TaxWithheld = 0, HasProofOfTax = true
+            }
+        ];
+        profile.Deductions.Children =
+        [
+            new ChildInfo { Id = "c1", BirthDate = "2015-06-01" }
+        ];
+        profile.IsSelfInsured = "YES";
+
+        var resultNoChild = _calc.Calculate(BaseProfileWithFreelance(30000m));
+        var resultWithChild = _calc.Calculate(profile);
+
+        // Child deduction = 6000 BGN → tax reduction = 600 BGN (at 10%)
+        Assert.True(resultNoChild.EstimatedTaxBGN - resultWithChild.EstimatedTaxBGN >= 599m,
+            $"Expected ≥599 BGN difference, got {resultNoChild.EstimatedTaxBGN - resultWithChild.EstimatedTaxBGN:F2}");
+    }
+
+    // Scenario 3: Two children deduction (12,000 BGN reduction → saves 1,200 BGN)
+    [Fact]
+    public void TwoChildren_ReducesTaxBy1200BGN()
+    {
+        var profile = BaseProfile();
+        profile.Incomes =
+        [
+            new IncomeItem
+            {
+                Id = "i1", Category = "FREELANCE", SourceCountry = "BG",
+                GrossAmount = 40000m, Period = "YEAR", Currency = "BGN",
+                TaxWithheld = 0, HasProofOfTax = true
+            }
+        ];
+        profile.Deductions.Children =
+        [
+            new ChildInfo { Id = "c1", BirthDate = "2015-06-01" },
+            new ChildInfo { Id = "c2", BirthDate = "2018-03-15" }
+        ];
+        profile.IsSelfInsured = "YES";
+
+        var noChildProfile = BaseProfileWithFreelance(40000m);
+        var resultNoChild = _calc.Calculate(noChildProfile);
+        var resultWithChildren = _calc.Calculate(profile);
+
+        var diff = resultNoChild.EstimatedTaxBGN - resultWithChildren.EstimatedTaxBGN;
+        Assert.True(diff >= 1199m, $"Expected ≥1199 BGN difference, got {diff:F2}");
+    }
+
+    // Scenario 4: Disability deduction (7,920 BGN)
+    [Fact]
+    public void Disability50Percent_Deducts7920BGN()
+    {
+        var profile = BaseProfile();
+        profile.Incomes =
+        [
+            new IncomeItem
+            {
+                Id = "i1", Category = "FREELANCE", SourceCountry = "BG",
+                GrossAmount = 50000m, Period = "YEAR", Currency = "BGN",
+                TaxWithheld = 0, HasProofOfTax = true
+            }
+        ];
+        profile.IsSelfInsured = "YES";
+        profile.Deductions.HasDisability = true;
+        profile.Deductions.DisabilityPercentage = 60;
+
+        var result = _calc.Calculate(profile);
+
+        // Disability deduction reduces taxable income by 7920, saving 792 BGN tax
+        Assert.Equal(7920m, result.Deductions.Disability);
+    }
+
+    // Scenario 5: Only rent income — 10% deduction then 10% tax
+    [Fact]
+    public void OnlyRentIncome_AppliesRentDeduction()
+    {
+        var profile = BaseProfile();
+        profile.Incomes =
+        [
+            new IncomeItem
+            {
+                Id = "i1", Category = "RENT", SourceCountry = "BG",
+                GrossAmount = 20000m, Period = "YEAR", Currency = "BGN",
+                TaxWithheld = 0, HasProofOfTax = true
+            }
+        ];
+
+        var result = _calc.Calculate(profile);
+
+        // Rent: 20000 * 0.9 = 18000 taxable, then 10% = 1800 BGN
+        Assert.Equal(1800m, result.RentTax, precision: 2);
+        Assert.Equal(0m, result.Deductions.Total); // No personal deductions
+    }
+
+    // Scenario 6: Dividend income — 5% tax rate
+    [Fact]
+    public void DividendIncome_TaxedAt5Percent()
+    {
+        var profile = BaseProfile();
+        profile.Incomes =
+        [
+            new IncomeItem
+            {
+                Id = "i1", Category = "DIVIDEND", SourceCountry = "BG",
+                GrossAmount = 10000m, Period = "YEAR", Currency = "BGN",
+                TaxWithheld = 0, HasProofOfTax = true
+            }
+        ];
+
+        var result = _calc.Calculate(profile);
+
+        Assert.Equal(500m, result.DividendTax, precision: 2);
+        Assert.Equal(500m, result.EstimatedTaxBGN, precision: 2);
+    }
+
+    // Scenario 7: EUR income converts to BGN correctly
+    [Fact]
+    public void EurIncome_ConvertsAtFixedRate()
+    {
+        var profile = BaseProfile();
+        profile.Incomes =
+        [
+            new IncomeItem
+            {
+                Id = "i1", Category = "FREELANCE", SourceCountry = "BG",
+                GrossAmount = 1000m, Period = "YEAR", Currency = "EUR",
+                TaxWithheld = 0, HasProofOfTax = true
+            }
+        ];
+        profile.IsSelfInsured = "YES";
+
+        var result = _calc.Calculate(profile);
+
+        // 1000 EUR × 1.95583 = 1955.83 BGN total income
+        Assert.Equal(1955.83m, result.TotalIncomeBGN, precision: 2);
+    }
+
+    private static TaxProfile BaseProfileWithFreelance(decimal grossAmount) => new()
+    {
+        TaxYear = 2024,
+        ResidencePeriods = [new ResidencePeriod { Country = "BG", Start = "2024-01-01", End = "2024-12-31" }],
+        IsSelfInsured = "YES",
+        Incomes =
+        [
+            new IncomeItem
+            {
+                Id = "i1", Category = "FREELANCE", SourceCountry = "BG",
+                GrossAmount = grossAmount, Period = "YEAR", Currency = "BGN",
+                TaxWithheld = 0, HasProofOfTax = true
+            }
+        ],
+        Deductions = new TaxDeductions
+        {
+            Children = [],
+            MortgageInterest = new MortgageInfo(),
+            Education = new EducationInfo(),
+            VoluntaryContributions = new VoluntaryContributionsInfo(),
+            Donations = [],
+            HomeRenovation = new HomeRenovationInfo(),
+            Spouse = new SpouseDeductionInfo(),
+            Dependents = new DependentsInfo(),
+            Medical = new MedicalInfo(),
+            Internet = new InternetInfo(),
+            Pension = new PensionInfo()
+        }
+    };
+}

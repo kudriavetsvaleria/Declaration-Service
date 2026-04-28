@@ -20,31 +20,36 @@ public static class DbSeeder
 
     private static async Task EnsureCountriesAsync(AppDbContext db, CancellationToken ct)
     {
-        var plExists = await db.Countries.AnyAsync(c => c.CountryCode == "PL", ct);
-        if (!plExists)
+        var supportedCountries = new[]
         {
-            db.Countries.Add(new CountryEntity
-            {
-                CountryId = Guid.NewGuid(),
-                CountryCode = "PL",
-                CountryName = "Poland",
-                Currency = "PLN",
-                TaxSystemType = "PROGRESSIVE",
-                IncomeTaxRates = 12m
-            });
-        }
+            new { Code = "BG", Name = "Bulgaria", Currency = "EUR", TaxSystemType = "FLAT", IncomeTaxRate = 10m },
+            new { Code = "PL", Name = "Poland", Currency = "PLN", TaxSystemType = "PROGRESSIVE", IncomeTaxRate = 12m },
+            new { Code = "DE", Name = "Germany", Currency = "EUR", TaxSystemType = "PROGRESSIVE", IncomeTaxRate = 14m },
+            new { Code = "ES", Name = "Spain", Currency = "EUR", TaxSystemType = "PROGRESSIVE", IncomeTaxRate = 19m },
+            new { Code = "FR", Name = "France", Currency = "EUR", TaxSystemType = "PROGRESSIVE", IncomeTaxRate = 11m },
+            new { Code = "CZ", Name = "Czech Republic", Currency = "CZK", TaxSystemType = "PROGRESSIVE", IncomeTaxRate = 15m }
+        };
 
-        var bgExists = await db.Countries.AnyAsync(c => c.CountryCode == "BG", ct);
-        if (!bgExists)
+        var existingCodes = await db.Countries
+            .Select(c => c.CountryCode)
+            .ToListAsync(ct);
+
+        var existingSet = new HashSet<string>(existingCodes, StringComparer.OrdinalIgnoreCase);
+        foreach (var country in supportedCountries)
         {
+            if (existingSet.Contains(country.Code))
+            {
+                continue;
+            }
+
             db.Countries.Add(new CountryEntity
             {
                 CountryId = Guid.NewGuid(),
-                CountryCode = "BG",
-                CountryName = "Bulgaria",
-                Currency = "EUR",
-                TaxSystemType = "FLAT",
-                IncomeTaxRates = 10m
+                CountryCode = country.Code,
+                CountryName = country.Name,
+                Currency = country.Currency,
+                TaxSystemType = country.TaxSystemType,
+                IncomeTaxRates = country.IncomeTaxRate
             });
         }
 

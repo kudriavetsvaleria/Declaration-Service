@@ -1,0 +1,189 @@
+namespace DeclarationService.Domain.Tax;
+
+public class TaxProfile
+{
+    public TaxProfileMeta Meta { get; set; } = new();
+    public int TaxYear { get; set; }
+    public List<ResidencePeriod> ResidencePeriods { get; set; } = new();
+    public bool HasWorkLocationMismatch { get; set; }
+    public List<WorkPeriod> WorkPeriods { get; set; } = new();
+    public string CenterOfVitalInterests { get; set; } = "UNCERTAIN";
+
+    // Poland-specific
+    public string? TaxClass { get; set; }
+    public string TaxRegime { get; set; } = "PROGRESSIVE";
+    public string FilingMode { get; set; } = "INDIVIDUAL";
+    public decimal? SpouseAnnualIncome { get; set; }
+    public string? SpouseAnnualIncomeCurrency { get; set; }
+    public decimal? LumpSumRate { get; set; }
+    public string? TaxpayerBirthDate { get; set; }
+    public bool Under26Relief { get; set; }
+    public string EmploymentCostMode { get; set; } = "STANDARD";
+    public decimal? EmploymentCostAmount { get; set; }
+
+    public ForeignTaxReliefInfo? ForeignTaxRelief { get; set; }
+
+    public string IsSelfInsured { get; set; } = "NO";
+    public SocialInsuranceInfo? SocialInsurance { get; set; }
+
+    public List<IncomeItem> Incomes { get; set; } = new();
+    public TaxDeductions Deductions { get; set; } = new();
+}
+
+public class TaxProfileMeta
+{
+    public string Version { get; set; } = "3.3.0";
+}
+
+public class ResidencePeriod
+{
+    public string Country { get; set; } = "";
+    public string Start { get; set; } = "";
+    public string End { get; set; } = "";
+}
+
+public class WorkPeriod
+{
+    public string Country { get; set; } = "";
+    public string Start { get; set; } = "";
+    public string End { get; set; } = "";
+}
+
+public class ForeignTaxReliefInfo
+{
+    public string Method { get; set; } = "NONE"; // NONE | EXEMPTION | CREDIT
+    public decimal ForeignTaxPaid { get; set; }
+    public string? Currency { get; set; }
+}
+
+public class SocialInsuranceInfo
+{
+    public bool IsRegisteredInBG { get; set; }
+    public bool IsVoluntary { get; set; }
+    public decimal? ContributionsPaidInBG { get; set; }
+    public decimal? ContributionsPaidInPL { get; set; }
+    public decimal? ContributionsPaidInUkraine { get; set; }
+}
+
+public class IncomeItem
+{
+    public string Id { get; set; } = "";
+    public string? EmployerId { get; set; }
+    public string Category { get; set; } = ""; // EMPLOYMENT|FREELANCE|BUSINESS|RENT|DIVIDEND|INTEREST|PENSION|ROYALTY|PROPERTY_SALE|OTHER
+    public string SourceCountry { get; set; } = "";
+    public string? WorkCountry { get; set; }
+    public decimal GrossAmount { get; set; }
+    public string? Currency { get; set; }
+    public string? Period { get; set; } // MONTH | YEAR
+    public int? MonthsActive { get; set; }
+    public decimal TaxWithheld { get; set; }
+    public bool HasProofOfTax { get; set; }
+    public bool? IsFinalTax { get; set; }
+}
+
+public class TaxDeductions
+{
+    public List<ChildInfo> Children { get; set; } = new();
+    public bool HasDisability { get; set; }
+    public int? DisabilityPercentage { get; set; }
+    public MortgageInfo MortgageInterest { get; set; } = new();
+    public EducationInfo Education { get; set; } = new();
+    public VoluntaryContributionsInfo VoluntaryContributions { get; set; } = new();
+    public List<DonationInfo> Donations { get; set; } = new();
+    public HomeRenovationInfo HomeRenovation { get; set; } = new();
+    public bool EarlyFilingDiscount { get; set; }
+
+    // Poland-specific
+    public SpouseDeductionInfo Spouse { get; set; } = new();
+    public DependentsInfo Dependents { get; set; } = new();
+    public MedicalInfo Medical { get; set; } = new();
+    public InternetInfo Internet { get; set; } = new();
+    public PensionInfo Pension { get; set; } = new();
+}
+
+public class ChildInfo
+{
+    public string Id { get; set; } = "";
+    public string BirthDate { get; set; } = "";
+    public bool? IsDisabled { get; set; }
+    public bool? IsWorking { get; set; }
+    public bool? IsStudying { get; set; }
+}
+
+public class MortgageInfo
+{
+    public bool HasMortgage { get; set; }
+    public bool IsYoungFamily { get; set; }
+    public decimal InterestPaid { get; set; }
+    public string? PropertyType { get; set; } // PRIMARY | SECONDARY
+}
+
+public class EducationInfo
+{
+    public bool HasEducationExpenses { get; set; }
+    public List<EducationExpense> Expenses { get; set; } = new();
+}
+
+public class EducationExpense
+{
+    public string Id { get; set; } = "";
+    public string Type { get; set; } = ""; // SELF | CHILD | SPOUSE
+    public decimal Amount { get; set; }
+}
+
+public class VoluntaryContributionsInfo
+{
+    public decimal Pension { get; set; }
+    public decimal Health { get; set; }
+}
+
+public class DonationInfo
+{
+    public string Id { get; set; } = "";
+    public string Organization { get; set; } = "";
+    public decimal Amount { get; set; }
+    public bool? IsPublicBenefit { get; set; }
+}
+
+public class HomeRenovationInfo
+{
+    public bool HasRenovation { get; set; }
+    public decimal Amount { get; set; }
+}
+
+public class SpouseDeductionInfo
+{
+    public bool HasSpouse { get; set; }
+    public decimal Amount { get; set; }
+}
+
+public class DependentsInfo
+{
+    public bool HasDependents { get; set; }
+    public List<DependentItem> Dependents { get; set; } = new();
+}
+
+public class DependentItem
+{
+    public string Id { get; set; } = "";
+    public decimal Amount { get; set; }
+}
+
+public class MedicalInfo
+{
+    public bool HasMedicalExpenses { get; set; }
+    public decimal Amount { get; set; }
+}
+
+public class InternetInfo
+{
+    public bool HasInternetExpenses { get; set; }
+    public decimal Amount { get; set; }
+}
+
+public class PensionInfo
+{
+    public bool HasPensionContributions { get; set; }
+    public decimal Ikze { get; set; }
+    public decimal Ike { get; set; }
+}

@@ -15,6 +15,9 @@ public class TaxCalculationEntity
     public DateTime CalculationDate { get; set; }
     public int TaxYear { get; set; }
 
+    /// Full JSON snapshot of TaxCalculationResult produced by the backend engine.
+    public string? CalculationSnapshot { get; set; }
+
     // Навигационные свойства
     public UserEntity? User { get; set; }
     public CountryEntity? Country { get; set; }

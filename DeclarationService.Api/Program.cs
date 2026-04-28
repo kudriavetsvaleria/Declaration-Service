@@ -1,6 +1,8 @@
 ﻿using DeclarationService.Application.Abstractions;
 using System.Diagnostics;
 using DeclarationService.Application.Services;
+using DeclarationService.Application.Tax;
+using DeclarationService.Application.Tax.Calculators;
 using DeclarationService.Infrastructure.Persistence;
 using DeclarationService.Infrastructure.Persistence.Repositories;
 using DeclarationService.Infrastructure.Endpoints;
@@ -56,11 +58,16 @@ builder.Services.AddCors(options =>
 });
 
 // =======================
-// DATABASE (Entity Framework + PostgreSQL)
-// =======================
 // JWT Authentication
 // =======================
-var jwtSecret = builder.Configuration["Jwt:Secret"] ?? "your-secret-key-min-32-characters-long-for-security-purposes-please-change-in-production";
+var jwtSecret = builder.Configuration["Jwt:Secret"]
+    ?? throw new InvalidOperationException(
+        "JWT secret is not configured. Set the 'Jwt:Secret' key or the 'JWT__Secret' environment variable.");
+
+if (!builder.Environment.IsDevelopment() && jwtSecret.StartsWith("DEV_ONLY"))
+    throw new InvalidOperationException(
+        "JWT secret is a development placeholder. Set 'JWT__Secret' environment variable before deploying.");
+
 var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "DeclarationService";
 var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "DeclarationService";
 
@@ -101,8 +108,14 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 // REPOSITORIES & SERVICES
 builder.Services.AddScoped<IUserRepository, EfUserRepository>();
 builder.Services.AddScoped<IDeclarationRepository, EfDeclarationRepository>();
+builder.Services.AddScoped<IRefreshTokenRepository, EfRefreshTokenRepository>();
 builder.Services.AddScoped<IDeclarationService, AppServices.DeclarationService>();
 builder.Services.AddScoped<IAuthService, AppServices.AuthService>();
+
+// Tax calculation engine
+builder.Services.AddSingleton<ICountryTaxCalculator, BulgariaCalculator>();
+builder.Services.AddSingleton<ICountryTaxCalculator, PolandCalculator>();
+builder.Services.AddSingleton<ITaxCalculationService, TaxCalculationService>();
 
 var app = builder.Build();
 
