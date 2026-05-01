@@ -5,12 +5,14 @@ using DeclarationService.Application.Tax;
 using DeclarationService.Application.Tax.Calculators;
 using DeclarationService.Infrastructure.Persistence;
 using DeclarationService.Infrastructure.Persistence.Repositories;
+using DeclarationService.Infrastructure.Services;
 using DeclarationService.Infrastructure.Endpoints;
 using DeclarationService.Api.Infrastructure;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
+using Resend;
 using AppServices = DeclarationService.Application.Services;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -112,6 +114,16 @@ builder.Services.AddScoped<IRefreshTokenRepository, EfRefreshTokenRepository>();
 builder.Services.AddScoped<IDeclarationService, AppServices.DeclarationService>();
 builder.Services.AddScoped<IAuthService, AppServices.AuthService>();
 
+// Email service (Resend)
+builder.Services.AddOptions();
+builder.Services.AddHttpClient<ResendClient>();
+builder.Services.Configure<ResendClientOptions>(o =>
+{
+    o.ApiToken = builder.Configuration["Resend:ApiToken"] ?? string.Empty;
+});
+builder.Services.AddTransient<IResend, ResendClient>();
+builder.Services.AddScoped<IEmailService, ResendEmailService>();
+
 // Tax calculation engine
 builder.Services.AddSingleton<ICountryTaxCalculator, BulgariaCalculator>();
 builder.Services.AddSingleton<ICountryTaxCalculator, PolandCalculator>();
@@ -129,7 +141,17 @@ static async Task<bool> HasCoreTablesAsync(AppDbContext db)
             SELECT
                 to_regclass('public."Users"') IS NOT NULL
                 AND to_regclass('public."Countries"') IS NOT NULL
-                AND to_regclass('public."Declarations"') IS NOT NULL;
+                AND to_regclass('public."Declarations"') IS NOT NULL
+                AND EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_name = 'Users'
+                      AND column_name = 'Username'
+                )
+                AND EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_name = 'Users'
+                      AND column_name = 'EmailVerificationExpires'
+                );
             """;
         var result = await cmd.ExecuteScalarAsync();
         return result is bool ok && ok;

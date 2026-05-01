@@ -61,13 +61,12 @@ public static class DbSeeder
         var existing = await db.Users.FirstOrDefaultAsync(u => u.Email == AdminEmail, ct);
         if (existing is not null)
         {
-            if (existing.Role != "Admin")
-            {
-                existing.Role = "Admin";
-                existing.IsActive = true;
-                existing.EmailConfirmed = true;
-                await db.SaveChangesAsync(ct);
-            }
+            var changed = false;
+            if (existing.Role != "Admin") { existing.Role = "Admin"; changed = true; }
+            if (!existing.IsActive) { existing.IsActive = true; changed = true; }
+            if (!existing.EmailConfirmed) { existing.EmailConfirmed = true; changed = true; }
+            if (string.IsNullOrEmpty(existing.Username)) { existing.Username = "admin"; changed = true; }
+            if (changed) await db.SaveChangesAsync(ct);
 
             return existing;
         }
@@ -75,6 +74,7 @@ public static class DbSeeder
         var user = new UserEntity
         {
             UserId = Guid.NewGuid(),
+            Username = "admin",
             FirstName = "System",
             LastName = "Admin",
             Email = AdminEmail,

@@ -35,7 +35,7 @@ public class UsersController : ControllerBase
             EmailConfirmed = u.EmailConfirmed,
             IsActive = u.IsActive,
             CreatedAtUtc = u.RegistrationDate,
-            LastLoginAtUtc = u.LastLoginAtUtc
+            LastLoginAtUtc = u.LastLoginAtUtc?.ToString("O")
         }).ToList();
 
         return Ok(userDtos);
@@ -64,7 +64,7 @@ public class UsersController : ControllerBase
             EmailConfirmed = user.EmailConfirmed,
             IsActive = user.IsActive,
             CreatedAtUtc = user.RegistrationDate,
-            LastLoginAtUtc = user.LastLoginAtUtc
+            LastLoginAtUtc = user.LastLoginAtUtc?.ToString("O")
         });
     }
 

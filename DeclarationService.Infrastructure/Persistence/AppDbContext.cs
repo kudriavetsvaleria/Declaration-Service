@@ -64,6 +64,11 @@ public class AppDbContext : DbContext
             e.ToTable("Users");
             e.HasKey(x => x.UserId);
 
+            e.Property(x => x.Username)
+                .HasMaxLength(50)
+                .IsRequired()
+                .HasComment("Уникальный никнейм пользователя");
+
             e.Property(x => x.FirstName)
                 .HasMaxLength(100)
                 .IsRequired()
@@ -76,13 +81,15 @@ public class AppDbContext : DbContext
 
             e.Property(x => x.Email)
                 .HasMaxLength(255)
-                .IsRequired()
-                .HasComment("Email адрес (уникальный)");
+                .HasComment("Email адрес (опциональный, уникальный)");
 
             e.Property(x => x.PasswordHash)
                 .HasMaxLength(500)
-                .IsRequired()
-                .HasComment("Хеш пароля (PBKDF2)");
+                .HasComment("Хеш пароля (PBKDF2), null для Google-пользователей");
+
+            e.Property(x => x.GoogleId)
+                .HasMaxLength(128)
+                .HasComment("Google sub (ID токен), null для обычных пользователей");
 
             e.Property(x => x.CountryCode)
                 .HasMaxLength(2)
@@ -116,6 +123,27 @@ public class AppDbContext : DbContext
                 .HasDefaultValue(false)
                 .HasComment("Подтвержден ли email");
 
+            e.Property(x => x.EmailVerificationToken)
+                .HasMaxLength(64)
+                .HasComment("Токен подтверждения email (hex)");
+
+            e.Property(x => x.EmailVerificationExpires)
+                .HasComment("Дата истечения токена подтверждения email");
+
+            e.Property(x => x.PasswordResetToken)
+                .HasMaxLength(64)
+                .HasComment("Токен сброса пароля (hex)");
+
+            e.Property(x => x.PasswordResetExpires)
+                .HasComment("Дата истечения токена сброса пароля");
+
+            // Индексы для поиска по токенам
+            e.HasIndex(x => x.EmailVerificationToken)
+                .HasDatabaseName("IX_Users_EmailVerificationToken");
+
+            e.HasIndex(x => x.PasswordResetToken)
+                .HasDatabaseName("IX_Users_PasswordResetToken");
+
             // Связь с Country через CountryCode
             e.HasOne(x => x.Country)
                 .WithMany(c => c.Users)
@@ -125,9 +153,19 @@ public class AppDbContext : DbContext
                 .HasConstraintName("FK_Users_Countries");
 
             // Индексы
+            e.HasIndex(x => x.Username)
+                .IsUnique()
+                .HasDatabaseName("IX_Users_Username");
+
             e.HasIndex(x => x.Email)
                 .IsUnique()
+                .HasFilter("\"Email\" IS NOT NULL")
                 .HasDatabaseName("IX_Users_Email");
+
+            e.HasIndex(x => x.GoogleId)
+                .IsUnique()
+                .HasFilter("\"GoogleId\" IS NOT NULL")
+                .HasDatabaseName("IX_Users_GoogleId");
 
             e.HasIndex(x => x.CountryCode)
                 .HasDatabaseName("IX_Users_CountryCode");

@@ -13,30 +13,39 @@ public class AuthService : IAuthService
 {
     private readonly IUserRepository _userRepository;
     private readonly IRefreshTokenRepository _refreshTokenRepository;
+    private readonly IEmailService _emailService;
     private readonly IConfiguration _configuration;
 
     private static readonly TimeSpan AccessTokenLifetime = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(7);
+    private static readonly TimeSpan EmailVerificationTokenLifetime = TimeSpan.FromHours(24);
+    private static readonly TimeSpan PasswordResetTokenLifetime = TimeSpan.FromHours(1);
 
     public AuthService(
         IUserRepository userRepository,
         IRefreshTokenRepository refreshTokenRepository,
+        IEmailService emailService,
         IConfiguration configuration)
     {
         _userRepository = userRepository;
         _refreshTokenRepository = refreshTokenRepository;
+        _emailService = emailService;
         _configuration = configuration;
     }
 
-    public async Task<AuthTokens> RegisterAsync(string email, string password, string firstName, string lastName, CancellationToken ct)
+    public async Task<AuthTokens> RegisterAsync(string username, string password, string firstName, string lastName, CancellationToken ct)
     {
-        var existingUser = await _userRepository.GetByEmailAsync(email, ct);
+        // Normalize username: lowercase, trim
+        username = username.Trim().ToLowerInvariant();
+
+        var existingUser = await _userRepository.GetByUsernameAsync(username, ct);
         if (existingUser is not null)
-            throw new InvalidOperationException("Користувач з таким email вже існує");
+            throw new InvalidOperationException("Користувач з таким нікнеймом вже існує");
 
         var user = new User
         {
-            Email = email,
+            Username = username,
+            Email = null,
             PasswordHash = HashPassword(password),
             FirstName = firstName,
             LastName = lastName,
@@ -50,15 +59,121 @@ public class AuthService : IAuthService
         return await IssueTokensAsync(user, ct);
     }
 
-    public async Task<AuthTokens?> LoginAsync(string email, string password, CancellationToken ct)
+    public async Task<AuthTokens?> LoginAsync(string username, string password, CancellationToken ct)
     {
-        var user = await _userRepository.GetByEmailAsync(email, ct);
-        if (user is null || !user.IsActive || !VerifyPassword(password, user.PasswordHash))
+        username = username.Trim().ToLowerInvariant();
+        var user = await _userRepository.GetByUsernameAsync(username, ct);
+        if (user is null || !user.IsActive || user.PasswordHash is null)
+            return null;
+        if (!VerifyPassword(password, user.PasswordHash))
             return null;
 
         user.LastLoginAtUtc = DateTime.UtcNow;
         await _userRepository.UpdateAsync(user, ct);
         return await IssueTokensAsync(user, ct);
+    }
+
+    public async Task<AuthTokens> GoogleAuthAsync(string idToken, CancellationToken ct)
+    {
+        // Verify Google access token via userinfo endpoint
+        using var http = new System.Net.Http.HttpClient();
+        http.DefaultRequestHeaders.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", idToken);
+        var response = await http.GetAsync("https://www.googleapis.com/oauth2/v3/userinfo", ct);
+
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidOperationException("Недійсний Google токен");
+
+        var json = await response.Content.ReadAsStringAsync(ct);
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        var googleId = root.GetProperty("sub").GetString()
+            ?? throw new InvalidOperationException("Відсутній Google ID");
+        var email = root.TryGetProperty("email", out var emailProp) ? emailProp.GetString() : null;
+        var firstName = root.TryGetProperty("given_name", out var fnProp) ? fnProp.GetString() ?? "" : "";
+        var lastName = root.TryGetProperty("family_name", out var lnProp) ? lnProp.GetString() ?? "" : "";
+        var emailVerified = root.TryGetProperty("email_verified", out var evProp)
+            && evProp.ValueKind == System.Text.Json.JsonValueKind.True;
+
+        // Find existing user by GoogleId
+        var user = await _userRepository.GetByGoogleIdAsync(googleId, ct);
+
+        if (user is null && email is not null)
+        {
+            // Try to find by email (user might have registered before Google existed)
+            user = await _userRepository.GetByEmailAsync(email, ct);
+            if (user is not null)
+            {
+                // Link Google account
+                user.GoogleId = googleId;
+                if (emailVerified) user.EmailConfirmed = true;
+                await _userRepository.UpdateAsync(user, ct);
+            }
+        }
+
+        if (user is null)
+        {
+            // Create new user from Google
+            var username = await GenerateUniqueUsernameAsync(email, firstName, lastName, ct);
+
+            user = new User
+            {
+                Username = username,
+                Email = email,
+                GoogleId = googleId,
+                PasswordHash = null,
+                FirstName = firstName,
+                LastName = lastName,
+                CountryCode = "PL",
+                RegistrationDate = DateTime.UtcNow,
+                IsActive = true,
+                EmailConfirmed = emailVerified
+            };
+
+            await _userRepository.AddAsync(user, ct);
+        }
+        else
+        {
+            user.LastLoginAtUtc = DateTime.UtcNow;
+            await _userRepository.UpdateAsync(user, ct);
+        }
+
+        return await IssueTokensAsync(user, ct);
+    }
+
+    private async Task<string> GenerateUniqueUsernameAsync(string? email, string firstName, string lastName, CancellationToken ct)
+    {
+        // Try email prefix first, then name-based
+        var candidates = new List<string>();
+
+        if (!string.IsNullOrEmpty(email))
+        {
+            var prefix = email.Split('@')[0].ToLowerInvariant()
+                .Replace(".", "_").Replace("-", "_");
+            candidates.Add(prefix);
+        }
+
+        if (!string.IsNullOrEmpty(firstName))
+            candidates.Add((firstName + lastName).ToLowerInvariant().Replace(" ", "_"));
+
+        candidates.Add("user");
+
+        foreach (var candidate in candidates)
+        {
+            var clean = System.Text.RegularExpressions.Regex.Replace(candidate, @"[^a-z0-9_]", "");
+            if (clean.Length < 3) continue;
+
+            if (await _userRepository.GetByUsernameAsync(clean, ct) is null)
+                return clean;
+
+            // Try with random suffix
+            var withSuffix = $"{clean}_{Random.Shared.Next(100, 9999)}";
+            if (await _userRepository.GetByUsernameAsync(withSuffix, ct) is null)
+                return withSuffix;
+        }
+
+        return $"user_{Guid.NewGuid():N}"[..16];
     }
 
     public async Task<AuthTokens?> RefreshAsync(string refreshToken, CancellationToken ct)
@@ -130,10 +245,86 @@ public class AuthService : IAuthService
     public async Task<bool> ChangePasswordAsync(Guid userId, string oldPassword, string newPassword, CancellationToken ct)
     {
         var user = await _userRepository.GetByIdAsync(userId, ct);
-        if (user is null || !VerifyPassword(oldPassword, user.PasswordHash))
+        if (user is null || user.PasswordHash is null || !VerifyPassword(oldPassword, user.PasswordHash))
             return false;
 
         user.PasswordHash = HashPassword(newPassword);
+        await _userRepository.UpdateAsync(user, ct);
+        return true;
+    }
+
+    public async Task SendVerificationEmailAsync(Guid userId, CancellationToken ct)
+    {
+        var user = await _userRepository.GetByIdAsync(userId, ct);
+        if (user is null || user.EmailConfirmed)
+            return;
+
+        user.EmailVerificationToken = GenerateSecureToken();
+        user.EmailVerificationExpires = DateTime.UtcNow.Add(EmailVerificationTokenLifetime);
+        await _userRepository.UpdateAsync(user, ct);
+
+        if (user.Email is null) return; // can't send without email
+
+        await _emailService.SendVerificationEmailAsync(
+            user.Email, $"{user.FirstName} {user.LastName}",
+            user.EmailVerificationToken, ct);
+    }
+
+    public async Task<bool> VerifyEmailByTokenAsync(string token, CancellationToken ct)
+    {
+        var user = await _userRepository.GetByEmailVerificationTokenAsync(token, ct);
+        if (user is null)
+            return false;
+
+        if (user.EmailVerificationExpires is null || user.EmailVerificationExpires < DateTime.UtcNow)
+            return false;
+
+        user.EmailConfirmed = true;
+        user.EmailVerificationToken = null;
+        user.EmailVerificationExpires = null;
+        await _userRepository.UpdateAsync(user, ct);
+        return true;
+    }
+
+    public async Task<bool> ForgotPasswordAsync(string email, CancellationToken ct)
+    {
+        var user = await _userRepository.GetByEmailAsync(email, ct);
+        if (user is null)
+            return true; // silently succeed to prevent email enumeration
+
+        user.PasswordResetToken = GenerateSecureToken();
+        user.PasswordResetExpires = DateTime.UtcNow.Add(PasswordResetTokenLifetime);
+        await _userRepository.UpdateAsync(user, ct);
+
+        if (user.Email is not null)
+        {
+            try
+            {
+                await _emailService.SendPasswordResetEmailAsync(
+                    user.Email, $"{user.FirstName} {user.LastName}",
+                    user.PasswordResetToken, ct);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Failed to send password reset email to {email}: {ex.Message}");
+            }
+        }
+
+        return true;
+    }
+
+    public async Task<bool> ResetPasswordAsync(string token, string newPassword, CancellationToken ct)
+    {
+        var user = await _userRepository.GetByPasswordResetTokenAsync(token, ct);
+        if (user is null)
+            return false;
+
+        if (user.PasswordResetExpires is null || user.PasswordResetExpires < DateTime.UtcNow)
+            return false;
+
+        user.PasswordHash = HashPassword(newPassword);
+        user.PasswordResetToken = null;
+        user.PasswordResetExpires = null;
         await _userRepository.UpdateAsync(user, ct);
         return true;
     }
@@ -156,8 +347,9 @@ public class AuthService : IAuthService
             Subject = new ClaimsIdentity(new[]
             {
                 new Claim(ClaimTypes.NameIdentifier, user.UserId.ToString()),
-                new Claim(ClaimTypes.Email, user.Email),
+                new Claim(ClaimTypes.Email, user.Email ?? ""),
                 new Claim(ClaimTypes.Name, $"{user.FirstName} {user.LastName}"),
+                new Claim("username", user.Username),
                 new Claim(ClaimTypes.Role, user.Role.ToString())
             }),
             Expires = DateTime.UtcNow.Add(AccessTokenLifetime),
@@ -187,6 +379,14 @@ public class AuthService : IAuthService
     private string GetJwtSecret() =>
         _configuration["Jwt:Secret"]
         ?? throw new InvalidOperationException("JWT secret is not configured.");
+
+    private static string GenerateSecureToken()
+    {
+        var bytes = new byte[32];
+        using var rng = RandomNumberGenerator.Create();
+        rng.GetBytes(bytes);
+        return Convert.ToHexString(bytes).ToLowerInvariant();
+    }
 
     private static string HashPassword(string password)
     {
