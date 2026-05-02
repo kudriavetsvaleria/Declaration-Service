@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
 using Contracts = DeclarationService.Api.Contracts;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace DeclarationService.Api.Controllers;
 
@@ -13,10 +14,12 @@ namespace DeclarationService.Api.Controllers;
 public class DeclarationsController : ControllerBase
 {
     private readonly IDeclarationService _service;
+    private readonly ILogger<DeclarationsController> _logger;
 
-    public DeclarationsController(IDeclarationService service)
+    public DeclarationsController(IDeclarationService service, ILogger<DeclarationsController> logger)
     {
         _service = service;
+        _logger = logger;
     }
 
     private Guid GetUserId()
@@ -59,7 +62,8 @@ public class DeclarationsController : ControllerBase
         }
         catch (Exception ex)
         {
-            return BadRequest(new { error = ex.Message });
+            _logger.LogError(ex, "Unexpected error creating declaration for user {UserId}", userId);
+            return StatusCode(500, new { error = "Помилка при створенні декларації. Будь ласка, спробуйте ще раз." });
         }
     }
 

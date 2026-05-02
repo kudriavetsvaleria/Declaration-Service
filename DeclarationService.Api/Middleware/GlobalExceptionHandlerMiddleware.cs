@@ -24,25 +24,40 @@ public class GlobalExceptionHandlerMiddleware
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "An unhandled exception occurred");
+            _logger.LogError(ex, "Unhandled exception on {Method} {Path}",
+                context.Request.Method, context.Request.Path);
             await HandleExceptionAsync(context, ex);
         }
     }
 
     private static Task HandleExceptionAsync(HttpContext context, Exception exception)
     {
-        var code = HttpStatusCode.InternalServerError;
-        var result = JsonSerializer.Serialize(new { error = exception.Message });
+        HttpStatusCode code;
+        string userMessage;
 
-        if (exception is InvalidOperationException)
+        switch (exception)
         {
-            code = HttpStatusCode.BadRequest;
-        }
-        else if (exception is ArgumentException)
-        {
-            code = HttpStatusCode.BadRequest;
+            case InvalidOperationException:
+                code = HttpStatusCode.BadRequest;
+                // Business-logic messages are intentionally user-facing.
+                userMessage = exception.Message;
+                break;
+            case ArgumentException:
+                code = HttpStatusCode.BadRequest;
+                userMessage = exception.Message;
+                break;
+            case UnauthorizedAccessException:
+                code = HttpStatusCode.Forbidden;
+                userMessage = "Доступ заборонено";
+                break;
+            default:
+                // Never expose internal details for unexpected failures.
+                code = HttpStatusCode.InternalServerError;
+                userMessage = "Виникла внутрішня помилка сервера. Будь ласка, спробуйте пізніше.";
+                break;
         }
 
+        var result = JsonSerializer.Serialize(new { error = userMessage });
         context.Response.ContentType = "application/json";
         context.Response.StatusCode = (int)code;
         return context.Response.WriteAsync(result);

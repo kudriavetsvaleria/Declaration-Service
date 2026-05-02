@@ -6,6 +6,7 @@ using DeclarationService.Application.Abstractions;
 using DeclarationService.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using System.IO;
 
@@ -13,9 +14,9 @@ namespace DeclarationService.Infrastructure.Endpoints;
 
 public static class PrometheusEndpoint
 {
-    public static void MapPrometheusEndpoint(this WebApplication app, DateTime appStartUtc)
+    public static RouteHandlerBuilder MapPrometheusEndpoint(this WebApplication app, DateTime appStartUtc)
     {
-        app.MapGet("/prometeus", async (IDeclarationRepository repo, CancellationToken ct) =>
+        return app.MapGet("/prometeus", async (IDeclarationRepository repo, CancellationToken ct) =>
         {
             using var scope = app.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();

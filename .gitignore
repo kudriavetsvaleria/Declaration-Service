@@ -9,6 +9,9 @@
 *.user
 *.userosscache
 *.sln.docstates
+.env
+.env.*
+!.env.example
 *.env
 
 # User-specific files (MonoDevelop/Xamarin Studio)

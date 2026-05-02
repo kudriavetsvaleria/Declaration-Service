@@ -19,6 +19,7 @@
   <ItemGroup>
     <ProjectReference Include="..\DeclarationService.Application\DeclarationService.Application.csproj" />
     <ProjectReference Include="..\DeclarationService.Domain\DeclarationService.Domain.csproj" />
+    <ProjectReference Include="..\DeclarationService.Api\DeclarationService.Api.csproj" />
   </ItemGroup>
 
 </Project>

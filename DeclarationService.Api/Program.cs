@@ -1,4 +1,4 @@
-﻿using DeclarationService.Application.Abstractions;
+using DeclarationService.Application.Abstractions;
 using System.Diagnostics;
 using DeclarationService.Application.Services;
 using DeclarationService.Application.Tax;
@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
+using System.Threading.RateLimiting;
 using Resend;
 using AppServices = DeclarationService.Application.Services;
 
@@ -46,17 +47,51 @@ builder.Services.AddSwaggerGen(c =>
     });
 });
 
-// CORS (разрешаем фронту обращаться к API)
+// =======================
+// CORS
+// =======================
+var allowedOrigins = builder.Configuration
+    .GetSection("Cors:AllowedOrigins")
+    .Get<string[]>()
+    ?? new[] { "http://localhost:5173", "https://localhost:5173" };
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("Frontend", policy =>
     {
         policy
-            .WithOrigins("http://localhost:5173", "https://localhost:5173")
-            .AllowAnyHeader()
-            .AllowAnyMethod()
+            .WithOrigins(allowedOrigins)
+            .WithHeaders("Content-Type", "Authorization")
+            .WithMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
             .AllowCredentials();
     });
+});
+
+// =======================
+// RATE LIMITING (built-in ASP.NET Core 8)
+// =======================
+builder.Services.AddRateLimiter(options =>
+{
+    // Auth endpoints: 10 requests per 15 minutes per IP
+    options.AddPolicy("auth", httpContext =>
+        RateLimitPartition.GetSlidingWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new SlidingWindowRateLimiterOptions
+            {
+                Window = TimeSpan.FromMinutes(15),
+                SegmentsPerWindow = 3,
+                PermitLimit = 10,
+                QueueLimit = 0,
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+            }));
+
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        await context.HttpContext.Response.WriteAsJsonAsync(
+            new { error = "Забагато запитів. Будь ласка, спробуйте пізніше." },
+            cancellationToken);
+    };
 });
 
 // =======================
@@ -69,6 +104,10 @@ var jwtSecret = builder.Configuration["Jwt:Secret"]
 if (!builder.Environment.IsDevelopment() && jwtSecret.StartsWith("DEV_ONLY"))
     throw new InvalidOperationException(
         "JWT secret is a development placeholder. Set 'JWT__Secret' environment variable before deploying.");
+
+if (jwtSecret.Length < 32)
+    throw new InvalidOperationException(
+        "JWT secret must be at least 32 characters long for HMAC-SHA256.");
 
 var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "DeclarationService";
 var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "DeclarationService";
@@ -105,9 +144,8 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 );
 
 // =======================
-// DI (репозитории и сервисы)
+// DI
 // =======================
-// REPOSITORIES & SERVICES
 builder.Services.AddScoped<IUserRepository, EfUserRepository>();
 builder.Services.AddScoped<IDeclarationRepository, EfDeclarationRepository>();
 builder.Services.AddScoped<IRefreshTokenRepository, EfRefreshTokenRepository>();
@@ -166,11 +204,10 @@ static async Task<bool> HasCoreTablesAsync(AppDbContext db)
     }
 }
 
-// Время старта приложения для метрик
 var appStartUtc = DateTime.UtcNow;
 
 // =======================
-// DATABASE MIGRATIONS (Auto-apply in Development)
+// DATABASE MIGRATIONS
 // =======================
 if (app.Environment.IsDevelopment())
 {
@@ -185,7 +222,6 @@ if (app.Environment.IsDevelopment())
         catch (Exception ex)
         {
             Console.WriteLine($"Error applying migrations: {ex.Message}");
-            // Fallback for local PostgreSQL setups where old migrations are provider-incompatible.
             try
             {
                 db.Database.EnsureCreated();
@@ -197,7 +233,6 @@ if (app.Environment.IsDevelopment())
             }
         }
 
-        // If migration history exists but base tables are missing, rebuild schema for local dev.
         if (!await HasCoreTablesAsync(db))
         {
             Console.WriteLine("Core tables are missing. Recreating local development schema...");
@@ -215,13 +250,13 @@ if (app.Environment.IsDevelopment())
     }
 }
 
-// Base seed for local/dev usage: countries, admin user, and Poland test declarations.
+// Seed countries (all environments) + test data (development only)
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     try
     {
-        await DbSeeder.SeedAsync(db);
+        await DbSeeder.SeedAsync(db, app.Configuration, app.Environment);
         Console.WriteLine("Database seed completed.");
     }
     catch (Exception ex)
@@ -231,7 +266,7 @@ using (var scope = app.Services.CreateScope())
 }
 
 // =======================
-// MIDDLEWARE
+// MIDDLEWARE PIPELINE
 // =======================
 if (app.Environment.IsDevelopment())
 {
@@ -239,7 +274,6 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
-// В development режиме не используем HTTPS редирект, чтобы фронтенд мог подключаться по HTTP
 if (!app.Environment.IsDevelopment())
 {
     app.UseHttpsRedirection();
@@ -247,19 +281,31 @@ if (!app.Environment.IsDevelopment())
 
 app.UseCors("Frontend");
 
+// Security headers before anything else
+app.UseMiddleware<DeclarationService.Api.Middleware.SecurityHeadersMiddleware>();
+
 // Global exception handler
 app.UseMiddleware<DeclarationService.Api.Middleware.GlobalExceptionHandlerMiddleware>();
 
-// Authentication & Authorization
+app.UseRateLimiter();
+
 app.UseAuthentication();
 app.UseAuthorization();
 
-// Простой корневой эндпоинт для проверки доступности сервиса
+// Root availability check
 app.MapGet("/", () => Results.Text("Declaration Service is running"));
 
-// Map health, metrics and up endpoints from infrastructure layer (checks DB availability)
+// Infrastructure endpoints
 app.MapHealthEndpoint();
-app.MapPrometheusEndpoint(appStartUtc);
+
+// Metrics: require Admin JWT in non-development environments
+var prometheusEndpoint = app.MapPrometheusEndpoint(appStartUtc);
+if (!app.Environment.IsDevelopment())
+{
+    prometheusEndpoint.RequireAuthorization(policy =>
+        policy.RequireRole("Admin"));
+}
+
 app.MapUpEndpoint(appStartUtc);
 
 app.MapControllers();

@@ -1,4 +1,5 @@
 using DeclarationService.Application.Abstractions;
+using DeclarationService.Application.Security;
 using DeclarationService.Domain.Entities;
 using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
@@ -46,7 +47,7 @@ public class AuthService : IAuthService
         {
             Username = username,
             Email = null,
-            PasswordHash = HashPassword(password),
+            PasswordHash = PasswordHasher.Hash(password),
             FirstName = firstName,
             LastName = lastName,
             CountryCode = "PL",
@@ -65,7 +66,7 @@ public class AuthService : IAuthService
         var user = await _userRepository.GetByUsernameAsync(username, ct);
         if (user is null || !user.IsActive || user.PasswordHash is null)
             return null;
-        if (!VerifyPassword(password, user.PasswordHash))
+        if (!PasswordHasher.Verify(password, user.PasswordHash))
             return null;
 
         user.LastLoginAtUtc = DateTime.UtcNow;
@@ -245,10 +246,10 @@ public class AuthService : IAuthService
     public async Task<bool> ChangePasswordAsync(Guid userId, string oldPassword, string newPassword, CancellationToken ct)
     {
         var user = await _userRepository.GetByIdAsync(userId, ct);
-        if (user is null || user.PasswordHash is null || !VerifyPassword(oldPassword, user.PasswordHash))
+        if (user is null || user.PasswordHash is null || !PasswordHasher.Verify(oldPassword, user.PasswordHash))
             return false;
 
-        user.PasswordHash = HashPassword(newPassword);
+        user.PasswordHash = PasswordHasher.Hash(newPassword);
         await _userRepository.UpdateAsync(user, ct);
         return true;
     }
@@ -322,7 +323,7 @@ public class AuthService : IAuthService
         if (user.PasswordResetExpires is null || user.PasswordResetExpires < DateTime.UtcNow)
             return false;
 
-        user.PasswordHash = HashPassword(newPassword);
+        user.PasswordHash = PasswordHasher.Hash(newPassword);
         user.PasswordResetToken = null;
         user.PasswordResetExpires = null;
         await _userRepository.UpdateAsync(user, ct);
@@ -388,39 +389,4 @@ public class AuthService : IAuthService
         return Convert.ToHexString(bytes).ToLowerInvariant();
     }
 
-    private static string HashPassword(string password)
-    {
-        byte[] salt = new byte[16];
-        using (var rng = RandomNumberGenerator.Create())
-            rng.GetBytes(salt);
-
-        using var pbkdf2 = new Rfc2898DeriveBytes(password, salt, 100000, HashAlgorithmName.SHA256);
-        return $"{Convert.ToBase64String(salt)}:{Convert.ToBase64String(pbkdf2.GetBytes(32))}";
-    }
-
-    private static bool VerifyPassword(string password, string storedHash)
-    {
-        try
-        {
-            var parts = storedHash.Split(':');
-            if (parts.Length != 2)
-                return VerifyPasswordLegacy(password, storedHash);
-
-            byte[] salt = Convert.FromBase64String(parts[0]);
-            byte[] storedHashBytes = Convert.FromBase64String(parts[1]);
-            using var pbkdf2 = new Rfc2898DeriveBytes(password, salt, 100000, HashAlgorithmName.SHA256);
-            return CryptographicOperations.FixedTimeEquals(pbkdf2.GetBytes(32), storedHashBytes);
-        }
-        catch { return false; }
-    }
-
-    private static bool VerifyPasswordLegacy(string password, string hash)
-    {
-        try
-        {
-            using var sha256 = SHA256.Create();
-            return Convert.ToBase64String(sha256.ComputeHash(Encoding.UTF8.GetBytes(password))) == hash;
-        }
-        catch { return false; }
-    }
 }
