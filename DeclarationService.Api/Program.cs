@@ -165,6 +165,10 @@ builder.Services.AddScoped<IEmailService, ResendEmailService>();
 // Tax calculation engine
 builder.Services.AddSingleton<ICountryTaxCalculator, BulgariaCalculator>();
 builder.Services.AddSingleton<ICountryTaxCalculator, PolandCalculator>();
+builder.Services.AddSingleton<ICountryTaxCalculator, GermanyCalculator>();
+builder.Services.AddSingleton<ICountryTaxCalculator, FranceCalculator>();
+builder.Services.AddSingleton<ICountryTaxCalculator, SpainCalculator>();
+builder.Services.AddSingleton<ICountryTaxCalculator, UkraineCalculator>();
 builder.Services.AddSingleton<ITaxCalculationService, TaxCalculationService>();
 
 var app = builder.Build();

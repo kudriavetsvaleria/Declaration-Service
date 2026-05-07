@@ -26,6 +26,18 @@ public class TaxProfile
     public string IsSelfInsured { get; set; } = "NO";
     public SocialInsuranceInfo? SocialInsurance { get; set; }
 
+    // Spain
+    public string? AutonomousCommunity { get; set; }
+
+    // Ukraine FOP (individual entrepreneur)
+    public string? EntrepreneurStatus { get; set; }   // NONE | FOP
+    public string? FopGroup { get; set; }              // 1 | 2 | 3 | GENERAL
+    public decimal? FopAnnualRevenue { get; set; }
+    public decimal? FopAnnualExpenses { get; set; }
+    public bool FopVatRegistered { get; set; }
+    public decimal? FopUscActual { get; set; }
+    public UkraineAssetsInfo? UkraineAssets { get; set; }
+
     public List<IncomeItem> Incomes { get; set; } = new();
     public TaxDeductions Deductions { get; set; } = new();
 }
@@ -186,4 +198,15 @@ public class PensionInfo
     public bool HasPensionContributions { get; set; }
     public decimal Ikze { get; set; }
     public decimal Ike { get; set; }
+}
+
+public class UkraineAssetsInfo
+{
+    public List<SoldAssetDetail> SoldAssetsDetails { get; set; } = new();
+}
+
+public class SoldAssetDetail
+{
+    public decimal SaleAmount { get; set; }
+    public decimal TaxPaidInUkraine { get; set; }
 }
