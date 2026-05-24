@@ -4,5 +4,5 @@ namespace DeclarationService.Application.Tax;
 
 public interface ITaxCalculationService
 {
-    TaxCalculationResult Calculate(TaxProfile profile, string countryCode);
+    Task<TaxCalculationResult> CalculateAsync(TaxProfile profile, string countryCode, CancellationToken ct = default);
 }

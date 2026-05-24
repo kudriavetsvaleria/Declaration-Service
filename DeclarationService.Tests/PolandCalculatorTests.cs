@@ -1,4 +1,4 @@
-using DeclarationService.Application.Tax.Calculators;
+﻿using DeclarationService.Application.Tax.Calculators;
 using DeclarationService.Domain.Tax;
 using Xunit;
 
@@ -6,11 +6,16 @@ namespace DeclarationService.Tests;
 
 /// <summary>
 /// Tests verified against reference values in pl-test-cases.ts (estimatedTaxPLN = estimatedTaxBGN in the TS result).
-/// Tolerance: ±1 PLN for rounding differences between decimal (C#) and float (JS).
+/// Tolerance: В±1 PLN for rounding differences between decimal (C#) and float (JS).
 /// </summary>
 public class PolandCalculatorTests
 {
-    private readonly PolandCalculator _calc = new();
+        private readonly PolandCalculator _calc = new();
+
+    private static readonly Dictionary<string, decimal> Rates = new()
+    {
+        ["PLN"] = 1m, ["EUR"] = 4.30m, ["USD"] = 4.00m, ["GBP"] = 5.40m
+    };
     private const decimal Tolerance = 1m;
 
     private static TaxProfile BaseProfile(int taxYear = 2024) => new()
@@ -38,7 +43,7 @@ public class PolandCalculatorTests
         }
     };
 
-    // Case 2024 — single parent + 4 children + mixed income → 3688.68 PLN
+    // Case 2024 вЂ” single parent + 4 children + mixed income в†’ 3688.68 PLN
     [Fact]
     public void Case2024_SingleParent_FourChildren_MixedIncome()
     {
@@ -61,12 +66,12 @@ public class PolandCalculatorTests
         p.Deductions.Internet = new InternetInfo { HasInternetExpenses = true, Amount = 760m };
         p.Deductions.Medical = new MedicalInfo { HasMedicalExpenses = true, Amount = 1200m };
 
-        var result = _calc.Calculate(p);
+        var result = _calc.Calculate(p, Rates);
 
         AssertWithinTolerance(3688.68m, result.EstimatedTaxBGN, "Case2024");
     }
 
-    // Case 2023 — joint spouse → 14184 PLN
+    // Case 2023 вЂ” joint spouse в†’ 14184 PLN
     [Fact]
     public void Case2023_JointSpouse()
     {
@@ -80,12 +85,12 @@ public class PolandCalculatorTests
             new IncomeItem { Id = "i1", Category = "EMPLOYMENT", SourceCountry = "PL", GrossAmount = 8600m, Period = "MONTH", Currency = "PLN", TaxWithheld = 650m, HasProofOfTax = true }
         ];
 
-        var result = _calc.Calculate(p);
+        var result = _calc.Calculate(p, Rates);
 
         AssertWithinTolerance(14184m, result.EstimatedTaxBGN, "Case2023");
     }
 
-    // Case 2022 — non-resident, PL income → 3816 PLN
+    // Case 2022 вЂ” non-resident, PL income в†’ 3816 PLN
     [Fact]
     public void Case2022_NonResident_PLIncome()
     {
@@ -97,12 +102,12 @@ public class PolandCalculatorTests
             new IncomeItem { Id = "i1", Category = "EMPLOYMENT", SourceCountry = "PL", GrossAmount = 5400m, Period = "MONTH", Currency = "PLN", TaxWithheld = 380m, HasProofOfTax = true }
         ];
 
-        var result = _calc.Calculate(p);
+        var result = _calc.Calculate(p, Rates);
 
         AssertWithinTolerance(3816m, result.EstimatedTaxBGN, "Case2022");
     }
 
-    // Case 2021 — ryczałt + rent → 23810 PLN
+    // Case 2021 вЂ” ryczaЕ‚t + rent в†’ 23810 PLN
     [Fact]
     public void Case2021_LumpSum_WithRent()
     {
@@ -115,12 +120,12 @@ public class PolandCalculatorTests
             new IncomeItem { Id = "i2", Category = "RENT",     SourceCountry = "PL", GrossAmount = 26000m,  Period = "YEAR", Currency = "PLN", TaxWithheld = 0, HasProofOfTax = true }
         ];
 
-        var result = _calc.Calculate(p);
+        var result = _calc.Calculate(p, Rates);
 
         AssertWithinTolerance(23810m, result.EstimatedTaxBGN, "Case2021");
     }
 
-    // Case 2020 — progressive + actual KUP → 21872 PLN
+    // Case 2020 вЂ” progressive + actual KUP в†’ 21872 PLN
     [Fact]
     public void Case2020_Progressive_ActualKUP()
     {
@@ -133,12 +138,12 @@ public class PolandCalculatorTests
             new IncomeItem { Id = "i2", Category = "EMPLOYMENT", SourceCountry = "PL", GrossAmount = 5200m,  Period = "MONTH", Currency = "PLN", TaxWithheld = 430m,  HasProofOfTax = true }
         ];
 
-        var result = _calc.Calculate(p);
+        var result = _calc.Calculate(p, Rates);
 
         AssertWithinTolerance(21872m, result.EstimatedTaxBGN, "Case2020");
     }
 
-    // Case 2019 — youth relief under 26 → 0 PLN
+    // Case 2019 вЂ” youth relief under 26 в†’ 0 PLN
     [Fact]
     public void Case2019_Under26_ZeroTax()
     {
@@ -150,12 +155,12 @@ public class PolandCalculatorTests
             new IncomeItem { Id = "i1", Category = "EMPLOYMENT", SourceCountry = "PL", GrossAmount = 6200m, Period = "MONTH", Currency = "PLN", TaxWithheld = 340m, HasProofOfTax = true }
         ];
 
-        var result = _calc.Calculate(p);
+        var result = _calc.Calculate(p, Rates);
 
         AssertWithinTolerance(0m, result.EstimatedTaxBGN, "Case2019");
     }
 
-    // Case 2018 — foreign income + tax credit → 7090.76 PLN
+    // Case 2018 вЂ” foreign income + tax credit в†’ 7090.76 PLN
     [Fact]
     public void Case2018_ForeignIncome_TaxCredit()
     {
@@ -167,12 +172,12 @@ public class PolandCalculatorTests
             new IncomeItem { Id = "i2", Category = "EMPLOYMENT", SourceCountry = "DE", GrossAmount = 18000m, Period = "YEAR",  Currency = "PLN", TaxWithheld = 0,    HasProofOfTax = true }
         ];
 
-        var result = _calc.Calculate(p);
+        var result = _calc.Calculate(p, Rates);
 
         AssertWithinTolerance(7090.76m, result.EstimatedTaxBGN, "Case2018");
     }
 
-    // Case 2017 — single parent + 1 child → 543.96 PLN
+    // Case 2017 вЂ” single parent + 1 child в†’ 543.96 PLN
     [Fact]
     public void Case2017_SingleParent_OneChild()
     {
@@ -184,12 +189,12 @@ public class PolandCalculatorTests
         ];
         p.Deductions.Children = [new ChildInfo { Id = "c1", BirthDate = "2010-09-12" }];
 
-        var result = _calc.Calculate(p);
+        var result = _calc.Calculate(p, Rates);
 
         AssertWithinTolerance(543.96m, result.EstimatedTaxBGN, "Case2017");
     }
 
-    // Case 2016 — flat rate 19% → 26030 PLN
+    // Case 2016 вЂ” flat rate 19% в†’ 26030 PLN
     [Fact]
     public void Case2016_FlatRate_Business()
     {
@@ -200,12 +205,12 @@ public class PolandCalculatorTests
             new IncomeItem { Id = "i1", Category = "BUSINESS", SourceCountry = "PL", GrossAmount = 140000m, Period = "YEAR", Currency = "PLN", TaxWithheld = 0, HasProofOfTax = true }
         ];
 
-        var result = _calc.Calculate(p);
+        var result = _calc.Calculate(p, Rates);
 
         AssertWithinTolerance(26030m, result.EstimatedTaxBGN, "Case2016");
     }
 
-    // Case 2015 — passive income (interest + dividend) → 5320 PLN
+    // Case 2015 вЂ” passive income (interest + dividend) в†’ 5320 PLN
     [Fact]
     public void Case2015_PassiveIncome_InterestAndDividend()
     {
@@ -216,7 +221,7 @@ public class PolandCalculatorTests
             new IncomeItem { Id = "i2", Category = "DIVIDEND",  SourceCountry = "PL", GrossAmount = 17000m, Period = "YEAR", Currency = "PLN", TaxWithheld = 0, HasProofOfTax = true }
         ];
 
-        var result = _calc.Calculate(p);
+        var result = _calc.Calculate(p, Rates);
 
         AssertWithinTolerance(5320m, result.EstimatedTaxBGN, "Case2015");
     }
@@ -225,6 +230,7 @@ public class PolandCalculatorTests
     {
         var diff = Math.Abs(expected - actual);
         Assert.True(diff <= Tolerance,
-            $"{caseLabel}: expected {expected:F2} PLN, got {actual:F2} PLN (diff={diff:F2}, tolerance=±{Tolerance})");
+            $"{caseLabel}: expected {expected:F2} PLN, got {actual:F2} PLN (diff={diff:F2}, tolerance=В±{Tolerance})");
     }
 }
+

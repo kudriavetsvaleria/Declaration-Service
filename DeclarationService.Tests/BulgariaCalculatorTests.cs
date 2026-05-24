@@ -1,4 +1,4 @@
-using DeclarationService.Application.Tax.Calculators;
+﻿using DeclarationService.Application.Tax.Calculators;
 using DeclarationService.Domain.Tax;
 using Xunit;
 
@@ -6,7 +6,13 @@ namespace DeclarationService.Tests;
 
 public class BulgariaCalculatorTests
 {
-    private readonly BulgariaCalculator _calc = new();
+        private readonly BulgariaCalculator _calc = new();
+
+    private static readonly Dictionary<string, decimal> Rates = new()
+    {
+        ["BGN"] = 1m, ["EUR"] = 1.95583m, ["USD"] = 1.80m,
+        ["GBP"] = 2.31m, ["PLN"] = 0.45m, ["UAH"] = 0.045m, ["CZK"] = 0.078m
+    };
 
     private static TaxProfile BaseProfile() => new()
     {
@@ -29,21 +35,21 @@ public class BulgariaCalculatorTests
         }
     };
 
-    // Scenario 1: Empty profile — no income, no tax
+    // Scenario 1: Empty profile вЂ” no income, no tax
     [Fact]
     public void EmptyProfile_NoIncome_ZeroTax()
     {
         var profile = BaseProfile();
         profile.Incomes = [];
 
-        var result = _calc.Calculate(profile);
+        var result = _calc.Calculate(profile, Rates);
 
         Assert.Equal(0m, result.TotalIncomeBGN);
         Assert.Equal(0m, result.EstimatedTaxBGN);
         Assert.Equal(0m, result.FinalTaxDue);
     }
 
-    // Scenario 2: Single child deduction (6,000 BGN reduction → saves 600 BGN tax at 10%)
+    // Scenario 2: Single child deduction (6,000 BGN reduction в†’ saves 600 BGN tax at 10%)
     [Fact]
     public void OneChild_ReducesTaxBy600BGN()
     {
@@ -63,15 +69,15 @@ public class BulgariaCalculatorTests
         ];
         profile.IsSelfInsured = "YES";
 
-        var resultNoChild = _calc.Calculate(BaseProfileWithFreelance(30000m));
-        var resultWithChild = _calc.Calculate(profile);
+        var resultNoChild = _calc.Calculate(BaseProfileWithFreelance(30000m), Rates);
+        var resultWithChild = _calc.Calculate(profile, Rates);
 
-        // Child deduction = 6000 BGN → tax reduction = 600 BGN (at 10%)
+        // Child deduction = 6000 BGN в†’ tax reduction = 600 BGN (at 10%)
         Assert.True(resultNoChild.EstimatedTaxBGN - resultWithChild.EstimatedTaxBGN >= 599m,
-            $"Expected ≥599 BGN difference, got {resultNoChild.EstimatedTaxBGN - resultWithChild.EstimatedTaxBGN:F2}");
+            $"Expected в‰Ґ599 BGN difference, got {resultNoChild.EstimatedTaxBGN - resultWithChild.EstimatedTaxBGN:F2}");
     }
 
-    // Scenario 3: Two children deduction (12,000 BGN reduction → saves 1,200 BGN)
+    // Scenario 3: Two children deduction (12,000 BGN reduction в†’ saves 1,200 BGN)
     [Fact]
     public void TwoChildren_ReducesTaxBy1200BGN()
     {
@@ -93,11 +99,11 @@ public class BulgariaCalculatorTests
         profile.IsSelfInsured = "YES";
 
         var noChildProfile = BaseProfileWithFreelance(40000m);
-        var resultNoChild = _calc.Calculate(noChildProfile);
-        var resultWithChildren = _calc.Calculate(profile);
+        var resultNoChild = _calc.Calculate(noChildProfile, Rates);
+        var resultWithChildren = _calc.Calculate(profile, Rates);
 
         var diff = resultNoChild.EstimatedTaxBGN - resultWithChildren.EstimatedTaxBGN;
-        Assert.True(diff >= 1199m, $"Expected ≥1199 BGN difference, got {diff:F2}");
+        Assert.True(diff >= 1199m, $"Expected в‰Ґ1199 BGN difference, got {diff:F2}");
     }
 
     // Scenario 4: Disability deduction (7,920 BGN)
@@ -118,13 +124,13 @@ public class BulgariaCalculatorTests
         profile.Deductions.HasDisability = true;
         profile.Deductions.DisabilityPercentage = 60;
 
-        var result = _calc.Calculate(profile);
+        var result = _calc.Calculate(profile, Rates);
 
         // Disability deduction reduces taxable income by 7920, saving 792 BGN tax
         Assert.Equal(7920m, result.Deductions.Disability);
     }
 
-    // Scenario 5: Only rent income — 10% deduction then 10% tax
+    // Scenario 5: Only rent income вЂ” 10% deduction then 10% tax
     [Fact]
     public void OnlyRentIncome_AppliesRentDeduction()
     {
@@ -139,14 +145,14 @@ public class BulgariaCalculatorTests
             }
         ];
 
-        var result = _calc.Calculate(profile);
+        var result = _calc.Calculate(profile, Rates);
 
         // Rent: 20000 * 0.9 = 18000 taxable, then 10% = 1800 BGN
         Assert.Equal(1800m, result.RentTax, precision: 2);
         Assert.Equal(0m, result.Deductions.Total); // No personal deductions
     }
 
-    // Scenario 6: Dividend income — 5% tax rate
+    // Scenario 6: Dividend income вЂ” 5% tax rate
     [Fact]
     public void DividendIncome_TaxedAt5Percent()
     {
@@ -161,7 +167,7 @@ public class BulgariaCalculatorTests
             }
         ];
 
-        var result = _calc.Calculate(profile);
+        var result = _calc.Calculate(profile, Rates);
 
         Assert.Equal(500m, result.DividendTax, precision: 2);
         Assert.Equal(500m, result.EstimatedTaxBGN, precision: 2);
@@ -183,9 +189,9 @@ public class BulgariaCalculatorTests
         ];
         profile.IsSelfInsured = "YES";
 
-        var result = _calc.Calculate(profile);
+        var result = _calc.Calculate(profile, Rates);
 
-        // 1000 EUR × 1.95583 = 1955.83 BGN total income
+        // 1000 EUR Г— 1.95583 = 1955.83 BGN total income
         Assert.Equal(1955.83m, result.TotalIncomeBGN, precision: 2);
     }
 
@@ -219,3 +225,5 @@ public class BulgariaCalculatorTests
         }
     };
 }
+
+

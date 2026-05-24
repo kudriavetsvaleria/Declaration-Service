@@ -21,9 +21,6 @@ public static class DbSeeder
         IHostEnvironment environment,
         CancellationToken ct = default)
     {
-        // Countries are always seeded — they are reference data required in all environments.
-        await EnsureCountriesAsync(db, ct);
-
         // Admin user and test data are seeded only in Development.
         // In production the first admin must be created via a secure out-of-band process
         // (e.g., a dedicated admin-bootstrap CLI command or a CI/CD pipeline step).
@@ -35,43 +32,8 @@ public static class DbSeeder
 
             var adminUser = await EnsureAdminAsync(db, adminEmail, adminPassword, adminUsername, ct);
             await EnsurePolandTestDeclarationsAsync(db, adminUser.UserId, ct);
+            await EnsureAdminLanguageAsync(db, adminUser.UserId, ct);
         }
-    }
-
-    private static async Task EnsureCountriesAsync(AppDbContext db, CancellationToken ct)
-    {
-        var supportedCountries = new[]
-        {
-            new { Code = "BG", Name = "Bulgaria",        Currency = "EUR", TaxSystemType = "FLAT",        IncomeTaxRate = 10m },
-            new { Code = "PL", Name = "Poland",          Currency = "PLN", TaxSystemType = "PROGRESSIVE", IncomeTaxRate = 12m },
-            new { Code = "DE", Name = "Germany",         Currency = "EUR", TaxSystemType = "PROGRESSIVE", IncomeTaxRate = 14m },
-            new { Code = "ES", Name = "Spain",           Currency = "EUR", TaxSystemType = "PROGRESSIVE", IncomeTaxRate = 19m },
-            new { Code = "FR", Name = "France",          Currency = "EUR", TaxSystemType = "PROGRESSIVE", IncomeTaxRate = 11m },
-            new { Code = "CZ", Name = "Czech Republic",  Currency = "CZK", TaxSystemType = "PROGRESSIVE", IncomeTaxRate = 15m }
-        };
-
-        var existingCodes = await db.Countries
-            .Select(c => c.CountryCode)
-            .ToListAsync(ct);
-
-        var existingSet = new HashSet<string>(existingCodes, StringComparer.OrdinalIgnoreCase);
-        foreach (var country in supportedCountries)
-        {
-            if (existingSet.Contains(country.Code))
-                continue;
-
-            db.Countries.Add(new CountryEntity
-            {
-                CountryId    = Guid.NewGuid(),
-                CountryCode  = country.Code,
-                CountryName  = country.Name,
-                Currency     = country.Currency,
-                TaxSystemType = country.TaxSystemType,
-                IncomeTaxRates = country.IncomeTaxRate
-            });
-        }
-
-        await db.SaveChangesAsync(ct);
     }
 
     private static async Task<UserEntity> EnsureAdminAsync(
@@ -102,7 +64,6 @@ public static class DbSeeder
             LastName         = "Admin",
             Email            = adminEmail,
             PasswordHash     = PasswordHasher.Hash(adminPassword),
-            CountryCode      = "PL",
             RegistrationDate = DateTime.UtcNow,
             Role             = "Admin",
             IsActive         = true,
@@ -112,6 +73,24 @@ public static class DbSeeder
         db.Users.Add(user);
         await db.SaveChangesAsync(ct);
         return user;
+    }
+
+    private static async Task EnsureAdminLanguageAsync(AppDbContext db, Guid adminUserId, CancellationToken ct)
+    {
+        var exists = await db.LanguagePreferences
+            .AnyAsync(x => x.UserId == adminUserId && x.IsDefault, ct);
+
+        if (exists) return;
+
+        db.LanguagePreferences.Add(new LanguagePreferenceEntity
+        {
+            LanguageId   = Guid.NewGuid(),
+            UserId       = adminUserId,
+            LanguageCode = "uk",
+            IsDefault    = true,
+        });
+
+        await db.SaveChangesAsync(ct);
     }
 
     private static async Task EnsurePolandTestDeclarationsAsync(

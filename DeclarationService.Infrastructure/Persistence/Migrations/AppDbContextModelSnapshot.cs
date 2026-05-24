@@ -22,50 +22,6 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
-            modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.CountryEntity", b =>
-                {
-                    b.Property<Guid>("CountryId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("CountryCode")
-                        .IsRequired()
-                        .HasMaxLength(2)
-                        .HasColumnType("character varying(2)")
-                        .HasComment("Код страны (ISO 3166-1 alpha-2)");
-
-                    b.Property<string>("CountryName")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)")
-                        .HasComment("Название страны");
-
-                    b.Property<string>("Currency")
-                        .IsRequired()
-                        .HasMaxLength(10)
-                        .HasColumnType("character varying(10)")
-                        .HasComment("Валюта (например, PLN, EUR, USD)");
-
-                    b.Property<decimal?>("IncomeTaxRates")
-                        .HasPrecision(5, 2)
-                        .HasColumnType("numeric(5,2)")
-                        .HasComment("Базовая ставка налога");
-
-                    b.Property<string>("TaxSystemType")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasComment("Тип налогообложения");
-
-                    b.HasKey("CountryId");
-
-                    b.HasIndex("CountryCode")
-                        .IsUnique()
-                        .HasDatabaseName("IX_Countries_CountryCode");
-
-                    b.ToTable("Countries", (string)null);
-                });
-
             modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.DeclarationEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -81,6 +37,15 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
                         .HasDefaultValueSql("NOW()");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasComment("User-facing draft name");
+
+                    b.Property<string>("ProfileSnapshot")
+                        .HasColumnType("jsonb")
+                        .HasComment("Full TaxProfile JSON snapshot for wizard drafts");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -101,6 +66,15 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("VisitedSteps")
+                        .HasColumnType("jsonb")
+                        .HasComment("JSON array of visited wizard step IDs");
+
+                    b.Property<string>("WizardStepId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasComment("The wizard step the user was on when last saved");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CreatedAtUtc")
@@ -116,6 +90,40 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("IX_Declarations_UserId_Status");
 
                     b.ToTable("Declarations", (string)null);
+                });
+
+            modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.EmailVerificationTokenEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Token")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Token")
+                        .IsUnique()
+                        .HasDatabaseName("IX_EmailVerificationTokens_Token");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_EmailVerificationTokens_UserId");
+
+                    b.ToTable("EmailVerificationTokens", (string)null);
                 });
 
             modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.LanguagePreferenceEntity", b =>
@@ -149,6 +157,40 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("IX_LanguagePreferences_UserId_IsDefault");
 
                     b.ToTable("LanguagePreferences", (string)null);
+                });
+
+            modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.PasswordResetTokenEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Token")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Token")
+                        .IsUnique()
+                        .HasDatabaseName("IX_PasswordResetTokens_Token");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_PasswordResetTokens_UserId");
+
+                    b.ToTable("PasswordResetTokens", (string)null);
                 });
 
             modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.RefreshTokenEntity", b =>
@@ -186,184 +228,11 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
                     b.ToTable("RefreshTokens", (string)null);
                 });
 
-            modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.TaxCalculationEntity", b =>
-                {
-                    b.Property<Guid>("CalculationId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTime>("CalculationDate")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
-                        .HasDefaultValueSql("NOW()")
-                        .HasComment("Дата расчёта");
-
-                    b.Property<string>("CalculationSnapshot")
-                        .HasColumnType("jsonb")
-                        .HasComment("Full JSON snapshot of the backend tax calculation result");
-
-                    b.Property<Guid>("CountryId")
-                        .HasColumnType("uuid")
-                        .HasComment("ID страны");
-
-                    b.Property<Guid?>("DeclarationId")
-                        .HasColumnType("uuid")
-                        .HasComment("ID декларации (опционально)");
-
-                    b.Property<decimal>("EffectiveRate")
-                        .HasPrecision(5, 2)
-                        .HasColumnType("numeric(5,2)")
-                        .HasComment("Ставка налога");
-
-                    b.Property<decimal>("Income")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("numeric(18,2)")
-                        .HasComment("Доход");
-
-                    b.Property<decimal>("TaxAmount")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("numeric(18,2)")
-                        .HasComment("Сумма налога");
-
-                    b.Property<int>("TaxYear")
-                        .HasColumnType("integer")
-                        .HasComment("Налоговый год");
-
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("uuid")
-                        .HasComment("ID пользователя");
-
-                    b.HasKey("CalculationId");
-
-                    b.HasIndex("CalculationDate")
-                        .HasDatabaseName("IX_TaxCalculations_CalculationDate");
-
-                    b.HasIndex("CountryId")
-                        .HasDatabaseName("IX_TaxCalculations_CountryId");
-
-                    b.HasIndex("DeclarationId")
-                        .HasDatabaseName("IX_TaxCalculations_DeclarationId");
-
-                    b.HasIndex("TaxYear")
-                        .HasDatabaseName("IX_TaxCalculations_TaxYear");
-
-                    b.HasIndex("UserId")
-                        .HasDatabaseName("IX_TaxCalculations_UserId");
-
-                    b.ToTable("TaxCalculations", (string)null);
-                });
-
-            modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.TaxDeclarationEntity", b =>
-                {
-                    b.Property<Guid>("DeclarationId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("CountryId")
-                        .HasColumnType("uuid")
-                        .HasComment("ID страны, для которой подана декларация");
-
-                    b.Property<decimal>("EffectiveRate")
-                        .HasPrecision(5, 2)
-                        .HasColumnType("numeric(5,2)")
-                        .HasComment("Эффективная ставка налога");
-
-                    b.Property<decimal>("Income")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("numeric(18,2)")
-                        .HasComment("Годовой доход");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(50)
-                        .HasColumnType("character varying(50)")
-                        .HasDefaultValue("Не подана")
-                        .HasComment("Статус декларации (Подана/Не подана)");
-
-                    b.Property<DateTime>("SubmissionDate")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
-                        .HasDefaultValueSql("NOW()")
-                        .HasComment("Дата подачи декларации");
-
-                    b.Property<decimal>("TaxAmount")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("numeric(18,2)")
-                        .HasComment("Сумма налога");
-
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("uuid")
-                        .HasComment("ID пользователя-владельца декларации");
-
-                    b.HasKey("DeclarationId");
-
-                    b.HasIndex("CountryId")
-                        .HasDatabaseName("IX_TaxDeclarations_CountryId");
-
-                    b.HasIndex("Status")
-                        .HasDatabaseName("IX_TaxDeclarations_Status");
-
-                    b.HasIndex("SubmissionDate")
-                        .HasDatabaseName("IX_TaxDeclarations_SubmissionDate");
-
-                    b.HasIndex("UserId")
-                        .HasDatabaseName("IX_TaxDeclarations_UserId");
-
-                    b.ToTable("TaxDeclarations", (string)null);
-                });
-
-            modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.TaxRateEntity", b =>
-                {
-                    b.Property<Guid>("TaxRateId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("CountryId")
-                        .HasColumnType("uuid")
-                        .HasComment("ID страны");
-
-                    b.Property<decimal>("Rate")
-                        .HasPrecision(5, 2)
-                        .HasColumnType("numeric(5,2)")
-                        .HasComment("Ставка налога");
-
-                    b.Property<string>("TaxBracket")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)")
-                        .HasComment("Налоговый диапазон (например, до 30,000 EUR, выше 30,000 EUR)");
-
-                    b.Property<int>("TaxYear")
-                        .HasColumnType("integer")
-                        .HasComment("Год налоговой ставки");
-
-                    b.HasKey("TaxRateId");
-
-                    b.HasIndex("CountryId")
-                        .HasDatabaseName("IX_TaxRates_CountryId");
-
-                    b.HasIndex("CountryId", "TaxYear")
-                        .HasDatabaseName("IX_TaxRates_CountryId_TaxYear");
-
-                    b.ToTable("TaxRates", (string)null);
-                });
-
             modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.UserEntity", b =>
                 {
                     b.Property<Guid>("UserId")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
-
-                    b.Property<string>("CountryCode")
-                        .IsRequired()
-                        .HasMaxLength(2)
-                        .HasColumnType("character varying(2)")
-                        .HasComment("Код страны проживания");
-
-                    b.Property<DateTime?>("DateOfBirth")
-                        .HasColumnType("timestamp with time zone")
-                        .HasComment("Дата рождения");
 
                     b.Property<string>("Email")
                         .HasMaxLength(255)
@@ -375,15 +244,6 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(false)
                         .HasComment("Подтвержден ли email");
-
-                    b.Property<DateTime?>("EmailVerificationExpires")
-                        .HasColumnType("timestamp with time zone")
-                        .HasComment("Дата истечения токена подтверждения email");
-
-                    b.Property<string>("EmailVerificationToken")
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)")
-                        .HasComment("Токен подтверждения email (hex)");
 
                     b.Property<string>("FirstName")
                         .IsRequired()
@@ -417,15 +277,6 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(500)")
                         .HasComment("Хеш пароля (PBKDF2), null для Google-пользователей");
 
-                    b.Property<DateTime?>("PasswordResetExpires")
-                        .HasColumnType("timestamp with time zone")
-                        .HasComment("Дата истечения токена сброса пароля");
-
-                    b.Property<string>("PasswordResetToken")
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)")
-                        .HasComment("Токен сброса пароля (hex)");
-
                     b.Property<DateTime>("RegistrationDate")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -448,16 +299,10 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
 
                     b.HasKey("UserId");
 
-                    b.HasIndex("CountryCode")
-                        .HasDatabaseName("IX_Users_CountryCode");
-
                     b.HasIndex("Email")
                         .IsUnique()
                         .HasDatabaseName("IX_Users_Email")
                         .HasFilter("\"Email\" IS NOT NULL");
-
-                    b.HasIndex("EmailVerificationToken")
-                        .HasDatabaseName("IX_Users_EmailVerificationToken");
 
                     b.HasIndex("GoogleId")
                         .IsUnique()
@@ -466,9 +311,6 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("IsActive")
                         .HasDatabaseName("IX_Users_IsActive");
-
-                    b.HasIndex("PasswordResetToken")
-                        .HasDatabaseName("IX_Users_PasswordResetToken");
 
                     b.HasIndex("Role")
                         .HasDatabaseName("IX_Users_Role");
@@ -480,6 +322,18 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
                     b.ToTable("Users", (string)null);
                 });
 
+            modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.EmailVerificationTokenEntity", b =>
+                {
+                    b.HasOne("DeclarationService.Infrastructure.Persistence.Entities.UserEntity", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_EmailVerificationTokens_Users");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.LanguagePreferenceEntity", b =>
                 {
                     b.HasOne("DeclarationService.Infrastructure.Persistence.Entities.UserEntity", "User")
@@ -488,6 +342,18 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("FK_LanguagePreferences_Users");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.PasswordResetTokenEntity", b =>
+                {
+                    b.HasOne("DeclarationService.Infrastructure.Persistence.Entities.UserEntity", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_PasswordResetTokens_Users");
 
                     b.Navigation("User");
                 });
@@ -504,104 +370,9 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
                     b.Navigation("User");
                 });
 
-            modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.TaxCalculationEntity", b =>
-                {
-                    b.HasOne("DeclarationService.Infrastructure.Persistence.Entities.CountryEntity", "Country")
-                        .WithMany("TaxCalculations")
-                        .HasForeignKey("CountryId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("FK_TaxCalculations_Countries");
-
-                    b.HasOne("DeclarationService.Infrastructure.Persistence.Entities.TaxDeclarationEntity", "TaxDeclaration")
-                        .WithMany("TaxCalculations")
-                        .HasForeignKey("DeclarationId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .HasConstraintName("FK_TaxCalculations_TaxDeclarations");
-
-                    b.HasOne("DeclarationService.Infrastructure.Persistence.Entities.UserEntity", "User")
-                        .WithMany("TaxCalculations")
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("FK_TaxCalculations_Users");
-
-                    b.Navigation("Country");
-
-                    b.Navigation("TaxDeclaration");
-
-                    b.Navigation("User");
-                });
-
-            modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.TaxDeclarationEntity", b =>
-                {
-                    b.HasOne("DeclarationService.Infrastructure.Persistence.Entities.CountryEntity", "Country")
-                        .WithMany("TaxDeclarations")
-                        .HasForeignKey("CountryId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("FK_TaxDeclarations_Countries");
-
-                    b.HasOne("DeclarationService.Infrastructure.Persistence.Entities.UserEntity", "User")
-                        .WithMany("TaxDeclarations")
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("FK_TaxDeclarations_Users");
-
-                    b.Navigation("Country");
-
-                    b.Navigation("User");
-                });
-
-            modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.TaxRateEntity", b =>
-                {
-                    b.HasOne("DeclarationService.Infrastructure.Persistence.Entities.CountryEntity", "Country")
-                        .WithMany("TaxRates")
-                        .HasForeignKey("CountryId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("FK_TaxRates_Countries");
-
-                    b.Navigation("Country");
-                });
-
-            modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.UserEntity", b =>
-                {
-                    b.HasOne("DeclarationService.Infrastructure.Persistence.Entities.CountryEntity", "Country")
-                        .WithMany("Users")
-                        .HasForeignKey("CountryCode")
-                        .HasPrincipalKey("CountryCode")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("FK_Users_Countries");
-
-                    b.Navigation("Country");
-                });
-
-            modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.CountryEntity", b =>
-                {
-                    b.Navigation("TaxCalculations");
-
-                    b.Navigation("TaxDeclarations");
-
-                    b.Navigation("TaxRates");
-
-                    b.Navigation("Users");
-                });
-
-            modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.TaxDeclarationEntity", b =>
-                {
-                    b.Navigation("TaxCalculations");
-                });
-
             modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.UserEntity", b =>
                 {
                     b.Navigation("LanguagePreferences");
-
-                    b.Navigation("TaxCalculations");
-
-                    b.Navigation("TaxDeclarations");
                 });
 #pragma warning restore 612, 618
         }

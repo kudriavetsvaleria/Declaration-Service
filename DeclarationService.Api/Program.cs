@@ -3,12 +3,14 @@ using System.Diagnostics;
 using DeclarationService.Application.Services;
 using DeclarationService.Application.Tax;
 using DeclarationService.Application.Tax.Calculators;
+using DeclarationService.Infrastructure.ExchangeRates;
 using DeclarationService.Infrastructure.Persistence;
 using DeclarationService.Infrastructure.Persistence.Repositories;
 using DeclarationService.Infrastructure.Services;
 using DeclarationService.Infrastructure.Endpoints;
 using DeclarationService.Api.Infrastructure;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
@@ -149,8 +151,19 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 builder.Services.AddScoped<IUserRepository, EfUserRepository>();
 builder.Services.AddScoped<IDeclarationRepository, EfDeclarationRepository>();
 builder.Services.AddScoped<IRefreshTokenRepository, EfRefreshTokenRepository>();
+builder.Services.AddScoped<ILanguagePreferenceRepository, EfLanguagePreferenceRepository>();
+builder.Services.AddScoped<IEmailVerificationTokenRepository, EfEmailVerificationTokenRepository>();
+builder.Services.AddScoped<IPasswordResetTokenRepository, EfPasswordResetTokenRepository>();
 builder.Services.AddScoped<IDeclarationService, AppServices.DeclarationService>();
 builder.Services.AddScoped<IAuthService, AppServices.AuthService>();
+builder.Services.AddScoped<ILanguagePreferenceService, AppServices.LanguagePreferenceService>();
+
+// Google OAuth userinfo — pooled HttpClient (used by AuthService)
+builder.Services.AddHttpClient("GoogleUserInfo", c =>
+{
+    c.BaseAddress = new Uri("https://www.googleapis.com/");
+    c.Timeout = TimeSpan.FromSeconds(10);
+});
 
 // Email service (Resend)
 builder.Services.AddOptions();
@@ -163,6 +176,9 @@ builder.Services.AddTransient<IResend, ResendClient>();
 builder.Services.AddScoped<IEmailService, ResendEmailService>();
 
 // Tax calculation engine
+builder.Services.AddMemoryCache();
+builder.Services.AddHttpClient<ExchangeRateService>();
+builder.Services.AddSingleton<IExchangeRateProvider, ExchangeRateService>();
 builder.Services.AddSingleton<ICountryTaxCalculator, BulgariaCalculator>();
 builder.Services.AddSingleton<ICountryTaxCalculator, PolandCalculator>();
 builder.Services.AddSingleton<ICountryTaxCalculator, GermanyCalculator>();
@@ -170,6 +186,17 @@ builder.Services.AddSingleton<ICountryTaxCalculator, FranceCalculator>();
 builder.Services.AddSingleton<ICountryTaxCalculator, SpainCalculator>();
 builder.Services.AddSingleton<ICountryTaxCalculator, UkraineCalculator>();
 builder.Services.AddSingleton<ITaxCalculationService, TaxCalculationService>();
+
+// X-Forwarded-For: trust reverse proxies (Nginx, Cloudflare) for real client IP.
+// This ensures rate limiting works correctly in production behind a proxy.
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    // Clear defaults so all known proxies (local loopback etc.) are trusted.
+    // In production, restrict to specific proxy IPs/networks if possible.
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
 
 var app = builder.Build();
 
@@ -182,17 +209,11 @@ static async Task<bool> HasCoreTablesAsync(AppDbContext db)
         cmd.CommandText = """
             SELECT
                 to_regclass('public."Users"') IS NOT NULL
-                AND to_regclass('public."Countries"') IS NOT NULL
                 AND to_regclass('public."Declarations"') IS NOT NULL
                 AND EXISTS (
                     SELECT 1 FROM information_schema.columns
                     WHERE table_name = 'Users'
                       AND column_name = 'Username'
-                )
-                AND EXISTS (
-                    SELECT 1 FROM information_schema.columns
-                    WHERE table_name = 'Users'
-                      AND column_name = 'EmailVerificationExpires'
                 );
             """;
         var result = await cmd.ExecuteScalarAsync();
@@ -272,6 +293,8 @@ using (var scope = app.Services.CreateScope())
 // =======================
 // MIDDLEWARE PIPELINE
 // =======================
+app.UseForwardedHeaders();
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();

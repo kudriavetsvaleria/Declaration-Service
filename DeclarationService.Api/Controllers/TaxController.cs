@@ -24,7 +24,7 @@ public class TaxController : ControllerBase
     [ProducesResponseType(typeof(TaxCalculationResult), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
-    public ActionResult<TaxCalculationResult> Calculate([FromBody] TaxCalculateRequest request)
+    public async Task<ActionResult<TaxCalculationResult>> Calculate([FromBody] TaxCalculateRequest request, CancellationToken ct)
     {
         if (request.Profile is null)
             return BadRequest("Profile is required.");
@@ -39,7 +39,7 @@ public class TaxController : ControllerBase
 
         try
         {
-            var result = _calculationService.Calculate(request.Profile, countryCode);
+            var result = await _calculationService.CalculateAsync(request.Profile, countryCode, ct);
             return Ok(result);
         }
         catch (NotSupportedException ex)

@@ -6,7 +6,13 @@ namespace DeclarationService.Tests;
 
 public class UkraineCalculatorTests
 {
-    private readonly UkraineCalculator _calc = new();
+        private readonly UkraineCalculator _calc = new();
+
+    private static readonly Dictionary<string, decimal> Rates = new()
+    {
+        ["UAH"] = 1m, ["EUR"] = 45.5m, ["USD"] = 41.7m,
+        ["GBP"] = 52.9m, ["PLN"] = 10.7m, ["CZK"] = 1.8m
+    };
 
     private static TaxProfile BaseProfile() => new()
     {
@@ -22,7 +28,7 @@ public class UkraineCalculatorTests
     };
 
     // Standard employment 100,000 UAH, 2025 (military 5%)
-    // PIT = 100,000 × 18% = 18,000; military = 100,000 × 5% = 5,000; total = 23,000
+    // PIT = 100,000 Г— 18% = 18,000; military = 100,000 Г— 5% = 5,000; total = 23,000
     [Fact]
     public void Employment100k_PitPlusMilitary_2025()
     {
@@ -30,7 +36,7 @@ public class UkraineCalculatorTests
         p.TaxYear = 2025;
         p.Incomes = [new IncomeItem { Category = "EMPLOYMENT", GrossAmount = 100_000m, Currency = "UAH", Period = "YEAR" }];
 
-        var r = _calc.Calculate(p);
+        var r = _calc.Calculate(p, Rates);
 
         Assert.Equal("UA", r.CountryCode);
         Assert.Equal(100_000m, r.TotalIncomeBGN);
@@ -45,9 +51,9 @@ public class UkraineCalculatorTests
         p.TaxYear = 2024;
         p.Incomes = [new IncomeItem { Category = "EMPLOYMENT", GrossAmount = 100_000m, Currency = "UAH", Period = "YEAR" }];
 
-        var r = _calc.Calculate(p);
+        var r = _calc.Calculate(p, Rates);
 
-        // PIT = 18,000; military = 100,000 × 1.5% = 1,500; total = 19,500
+        // PIT = 18,000; military = 100,000 Г— 1.5% = 1,500; total = 19,500
         Assert.Equal(19_500m, r.EstimatedTaxBGN);
     }
 
@@ -58,7 +64,7 @@ public class UkraineCalculatorTests
         var p = BaseProfile();
         p.Incomes = [new IncomeItem { Category = "DIVIDEND", GrossAmount = 50_000m, Currency = "UAH", SourceCountry = "UA", Period = "YEAR" }];
 
-        var r = _calc.Calculate(p);
+        var r = _calc.Calculate(p, Rates);
 
         // dividend 5% + military 5% = 10%
         Assert.Equal(50_000m * 0.05m, r.DividendTax);
@@ -72,26 +78,26 @@ public class UkraineCalculatorTests
         var p = BaseProfile();
         p.Incomes = [new IncomeItem { Category = "DIVIDEND", GrossAmount = 50_000m, Currency = "UAH", SourceCountry = "PL", Period = "YEAR" }];
 
-        var r = _calc.Calculate(p);
+        var r = _calc.Calculate(p, Rates);
 
         Assert.Equal(50_000m * 0.09m, r.DividendTax);
     }
 
-    // First property sale → 0% (exempt)
+    // First property sale в†’ 0% (exempt)
     [Fact]
     public void FirstPropertySale_ZeroTax()
     {
         var p = BaseProfile();
         p.Incomes = [new IncomeItem { Category = "PROPERTY_SALE", GrossAmount = 500_000m, Currency = "UAH", Period = "YEAR" }];
 
-        var r = _calc.Calculate(p);
+        var r = _calc.Calculate(p, Rates);
 
         Assert.Equal(0m, r.PropertySaleTax);
         // Only military levy remains (0 PIT on sale + 5% military on 500k = 25,000)
         Assert.Equal(25_000m, r.EstimatedTaxBGN);
     }
 
-    // Second property sale from UkraineAssets → 5%
+    // Second property sale from UkraineAssets в†’ 5%
     [Fact]
     public void SecondPropertySale_5Percent()
     {
@@ -104,9 +110,9 @@ public class UkraineCalculatorTests
             ]
         };
 
-        var r = _calc.Calculate(p);
+        var r = _calc.Calculate(p, Rates);
 
-        // First: 0%; second: 100,000 × 5% = 5,000
+        // First: 0%; second: 100,000 Г— 5% = 5,000
         Assert.Equal(5_000m, r.PropertySaleTax);
     }
 
@@ -117,12 +123,12 @@ public class UkraineCalculatorTests
         var p = BaseProfile();
         p.Incomes = [new IncomeItem { Category = "INTEREST", GrossAmount = 30_000m, Currency = "UAH", Period = "YEAR" }];
 
-        var r = _calc.Calculate(p);
+        var r = _calc.Calculate(p, Rates);
 
         Assert.Equal(30_000m * 0.18m, r.InterestTax);
     }
 
-    // FOP Group 1: fixed monthly tax 800 + military 800 × 12
+    // FOP Group 1: fixed monthly tax 800 + military 800 Г— 12
     [Fact]
     public void FopGroup1_FixedMonthlyTax()
     {
@@ -132,7 +138,7 @@ public class UkraineCalculatorTests
         p.FopAnnualRevenue = 800_000m;
         p.FopUscActual = 0m; // override USC to 0 for clean test
 
-        var r = _calc.Calculate(p);
+        var r = _calc.Calculate(p, Rates);
 
         var singleTax = r.Breakdown.First(b => b.Label.Contains("single tax")).Amount;
         var military = r.Breakdown.First(b => b.Label.Contains("military levy") && b.Section == "fop").Amount;
@@ -151,7 +157,7 @@ public class UkraineCalculatorTests
         p.FopAnnualRevenue = 2_000_000m;
         p.FopUscActual = 0m;
 
-        var r = _calc.Calculate(p);
+        var r = _calc.Calculate(p, Rates);
 
         var singleTax = r.Breakdown.First(b => b.Label.Contains("single tax")).Amount;
         Assert.Equal(1_600m * 12m, singleTax);  // 19,200
@@ -168,7 +174,7 @@ public class UkraineCalculatorTests
         p.FopAnnualRevenue = 500_000m;
         p.FopUscActual = 0m;
 
-        var r = _calc.Calculate(p);
+        var r = _calc.Calculate(p, Rates);
 
         var singleTax = r.Breakdown.First(b => b.Label.Contains("single tax")).Amount;
         var military = r.Breakdown.First(b => b.Label.Contains("military levy") && b.Section == "fop").Amount;
@@ -188,7 +194,7 @@ public class UkraineCalculatorTests
         p.FopAnnualRevenue = 500_000m;
         p.FopUscActual = 0m;
 
-        var r = _calc.Calculate(p);
+        var r = _calc.Calculate(p, Rates);
 
         var singleTax = r.Breakdown.First(b => b.Label.Contains("single tax")).Amount;
         Assert.Equal(500_000m * 0.03m, singleTax);   // 15,000
@@ -205,14 +211,14 @@ public class UkraineCalculatorTests
         p.FopAnnualExpenses = 400_000m;
         p.FopUscActual = 0m;
 
-        var r = _calc.Calculate(p);
+        var r = _calc.Calculate(p, Rates);
 
         var pit = r.Breakdown.First(b => b.Label.Contains("General system PIT")).Amount;
-        // net = 1,000,000 - 400,000 = 600,000; PIT = 600,000 × 18% = 108,000
+        // net = 1,000,000 - 400,000 = 600,000; PIT = 600,000 Г— 18% = 108,000
         Assert.Equal(108_000m, pit);
     }
 
-    // ЄСВ minimum for 2025: 1,760 × 12 = 21,120
+    // Р„РЎР’ minimum for 2025: 1,760 Г— 12 = 21,120
     [Fact]
     public void FopUsc_MinimumApplied_2025()
     {
@@ -221,11 +227,11 @@ public class UkraineCalculatorTests
         p.EntrepreneurStatus = "FOP";
         p.FopGroup = "3";
         p.FopAnnualRevenue = 500_000m;
-        // FopUscActual not set → minimum applied
+        // FopUscActual not set в†’ minimum applied
 
-        var r = _calc.Calculate(p);
+        var r = _calc.Calculate(p, Rates);
 
-        var usc = r.Breakdown.First(b => b.Label.Contains("ЄСВ")).Amount;
+        var usc = r.Breakdown.First(b => b.Label.Contains("Unified Social")).Amount;
         Assert.Equal(1_760m * 12m, usc);  // 21,120
     }
 
@@ -236,7 +242,7 @@ public class UkraineCalculatorTests
         var p = BaseProfile();
         p.Incomes = [new IncomeItem { Category = "EMPLOYMENT", GrossAmount = 10_000m, Currency = "EUR", Period = "YEAR" }];
 
-        var r = _calc.Calculate(p);
+        var r = _calc.Calculate(p, Rates);
 
         Assert.Equal(10_000m * 45.5m, r.TotalIncomeBGN); // 455,000 UAH
     }
@@ -249,7 +255,7 @@ public class UkraineCalculatorTests
         p.Incomes = [new IncomeItem { Category = "EMPLOYMENT", GrossAmount = 100_000m, Currency = "UAH", Period = "YEAR" }];
         p.ForeignTaxRelief = new ForeignTaxReliefInfo { Method = "CREDIT", ForeignTaxPaid = 10_000m, Currency = "UAH" };
 
-        var r = _calc.Calculate(p);
+        var r = _calc.Calculate(p, Rates);
 
         // PIT before credit = 18,000; credit = 10,000; net PIT = 8,000; total = 8,000 + 5,000 military = 13,000
         Assert.Equal(13_000m, r.EstimatedTaxBGN);
@@ -262,10 +268,11 @@ public class UkraineCalculatorTests
         var p = BaseProfile();
         p.Incomes = [new IncomeItem { Category = "EMPLOYMENT", GrossAmount = 50_000m, Currency = "UAH", Period = "YEAR", TaxWithheld = 20_000m }];
 
-        var r = _calc.Calculate(p);
+        var r = _calc.Calculate(p, Rates);
 
-        // estimated = 50,000 × 23% = 11,500; paid = 20,000 → overpayment = 8,500
+        // estimated = 50,000 Г— 23% = 11,500; paid = 20,000 в†’ overpayment = 8,500
         Assert.True(r.Overpayment > 0m);
         Assert.Equal(0m, r.RemainingTaxBGN);
     }
 }
+

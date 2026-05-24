@@ -85,17 +85,10 @@ public class ResetPasswordRequest
 public class UpdateProfileRequest
 {
     [MaxLength(100)]
-    public string FirstName    { get; set; } = string.Empty;
+    public string FirstName { get; set; } = string.Empty;
 
     [MaxLength(100)]
-    public string LastName     { get; set; } = string.Empty;
-
-    [MaxLength(2)]
-    [MinLength(2)]
-    public string? CountryCode { get; set; }
-
-    [MaxLength(10)]
-    public string? DateOfBirth { get; set; } // ISO 8601: "yyyy-MM-dd"
+    public string LastName  { get; set; } = string.Empty;
 }
 
 public class UserDto
@@ -108,8 +101,6 @@ public class UserDto
     public string Role            { get; set; } = string.Empty;
     public bool EmailConfirmed    { get; set; }
     public bool HasGoogleAuth     { get; set; }
-    public string? CountryCode    { get; set; }
-    public string? DateOfBirth    { get; set; }
     public string? LastLoginAtUtc { get; set; }
     // Admin list fields
     public bool IsActive          { get; set; } = true;

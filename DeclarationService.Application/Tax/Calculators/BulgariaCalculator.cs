@@ -4,18 +4,6 @@ namespace DeclarationService.Application.Tax.Calculators;
 
 public class BulgariaCalculator : ICountryTaxCalculator
 {
-    // BGN exchange rates (BG-centric)
-    private static readonly Dictionary<string, decimal> ExchangeRates = new()
-    {
-        ["BGN"] = 1m,
-        ["EUR"] = 1.95583m,
-        ["USD"] = 1.80m,
-        ["GBP"] = 2.31m,
-        ["PLN"] = 0.45m,
-        ["UAH"] = 0.045m,
-        ["CZK"] = 0.078m
-    };
-
     private const decimal TaxRate = 0.10m;
     private const decimal SocialSecurityRate = 0.1318m;
     private const decimal HealthInsuranceRate = 0.032m;
@@ -27,10 +15,12 @@ public class BulgariaCalculator : ICountryTaxCalculator
     private static readonly HashSet<string> EmployerPaidCategories = new() { "EMPLOYMENT", "PENSION" };
     private static readonly HashSet<string> SelfInsuredCategories = new() { "FREELANCE", "RENT", "ROYALTY", "OTHER" };
 
+    public string BaseCurrency => "BGN";
+
     public bool CanHandle(string countryCode) =>
         string.Equals(countryCode, "BG", StringComparison.OrdinalIgnoreCase);
 
-    public TaxCalculationResult Calculate(TaxProfile profile)
+    public TaxCalculationResult Calculate(TaxProfile profile, Dictionary<string, decimal> exchangeRates)
     {
         var breakdown = new List<CalculationBreakdownItem>();
         var currencyBreakdown = new Dictionary<string, decimal>();
@@ -41,7 +31,7 @@ public class BulgariaCalculator : ICountryTaxCalculator
 
         foreach (var income in profile.Incomes)
         {
-            var rate = GetRate(income.Currency);
+            var rate = GetRate(income.Currency, exchangeRates);
             var isEmployerPaid = EmployerPaidCategories.Contains(income.Category);
             var periodMultiplier = GetPeriodMultiplier(income.Period, income.MonthsActive);
             var annualAmount = income.GrossAmount * periodMultiplier;
@@ -51,13 +41,15 @@ public class BulgariaCalculator : ICountryTaxCalculator
             {
                 var netBGN = annualAmount * rate;
                 grossBGN = netBGN * NetToGrossMultiplier;
-                employerPaidTaxBGN += grossBGN * TaxRate;
+                var withheld = income.TaxWithheld > 0
+                    ? income.TaxWithheld * periodMultiplier * rate
+                    : grossBGN * TaxRate;
+                employerPaidTaxBGN += withheld;
             }
             else
             {
                 grossBGN = annualAmount * rate;
-                var taxPeriodMultiplier = GetPeriodMultiplier(income.Period, income.MonthsActive);
-                var paidBGN = income.TaxWithheld * taxPeriodMultiplier * rate;
+                var paidBGN = income.TaxWithheld * periodMultiplier * rate;
                 taxPaidBGN += paidBGN;
             }
 
@@ -104,7 +96,7 @@ public class BulgariaCalculator : ICountryTaxCalculator
                 .Where(i => SelfInsuredCategories.Contains(i.Category))
                 .Sum(i =>
                 {
-                    var r = GetRate(i.Currency);
+                    var r = GetRate(i.Currency, exchangeRates);
                     var pm = GetPeriodMultiplier(i.Period, i.MonthsActive);
                     return i.GrossAmount * pm * r;
                 });
@@ -151,7 +143,7 @@ public class BulgariaCalculator : ICountryTaxCalculator
 
         foreach (var income in profile.Incomes)
         {
-            var r = GetRate(income.Currency);
+            var r = GetRate(income.Currency, exchangeRates);
             var pm = GetPeriodMultiplier(income.Period, income.MonthsActive);
             var incomeBGN = income.GrossAmount * pm * r;
 
@@ -335,8 +327,8 @@ public class BulgariaCalculator : ICountryTaxCalculator
         return age;
     }
 
-    private static decimal GetRate(string? currency) =>
-        ExchangeRates.TryGetValue(currency ?? "BGN", out var r) ? r : 1m;
+    private static decimal GetRate(string? currency, Dictionary<string, decimal> rates) =>
+        rates.TryGetValue(currency ?? "BGN", out var r) ? r : 1m;
 
     private static decimal GetPeriodMultiplier(string? period, int? monthsActive) =>
         period == "MONTH" ? Math.Min(12, Math.Max(1, monthsActive ?? 12)) : 1m;

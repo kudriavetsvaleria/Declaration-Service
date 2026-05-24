@@ -4,18 +4,6 @@ namespace DeclarationService.Application.Tax.Calculators;
 
 public class GermanyCalculator : ICountryTaxCalculator
 {
-    // EUR-centric exchange rates (matches frontend DE config)
-    private static readonly Dictionary<string, decimal> ExchangeRates = new()
-    {
-        ["EUR"] = 1m,
-        ["PLN"] = 0.23m,
-        ["USD"] = 0.92m,
-        ["GBP"] = 1.17m,
-        ["CZK"] = 0.04m,
-        ["UAH"] = 0.022m,
-        ["BGN"] = 0.51m
-    };
-
     // 2025 EStG §32a thresholds
     private const decimal BasicAllowance       = 12096m;  // Grundfreibetrag
     private const decimal ZoneOneEnd           = 17443m;
@@ -34,10 +22,12 @@ public class GermanyCalculator : ICountryTaxCalculator
     private static readonly HashSet<string> SpecialCategories =
         new() { "DIVIDEND", "INTEREST", "PROPERTY_SALE" };
 
+    public string BaseCurrency => "EUR";
+
     public bool CanHandle(string countryCode) =>
         string.Equals(countryCode, "DE", StringComparison.OrdinalIgnoreCase);
 
-    public TaxCalculationResult Calculate(TaxProfile profile)
+    public TaxCalculationResult Calculate(TaxProfile profile, Dictionary<string, decimal> exchangeRates)
     {
         var breakdown = new List<CalculationBreakdownItem>();
         var currencyBreakdown = new Dictionary<string, decimal>();
@@ -49,9 +39,9 @@ public class GermanyCalculator : ICountryTaxCalculator
         {
             var pm = GetPeriodMultiplier(income.Period, income.MonthsActive);
             var annualAmount = income.GrossAmount * pm;
-            var grossEUR = annualAmount * GetRate(income.Currency);
+            var grossEUR = annualAmount * GetRate(income.Currency, exchangeRates);
             totalIncomeEUR += grossEUR;
-            taxPaidEUR += income.TaxWithheld * pm * GetRate(income.Currency);
+            taxPaidEUR += income.TaxWithheld * pm * GetRate(income.Currency, exchangeRates);
 
             var curr = income.Currency ?? "EUR";
             currencyBreakdown[curr] = currencyBreakdown.GetValueOrDefault(curr) + annualAmount;
@@ -200,8 +190,8 @@ public class GermanyCalculator : ICountryTaxCalculator
         return (disability, voluntary, donations, total);
     }
 
-    private static decimal GetRate(string? currency) =>
-        ExchangeRates.TryGetValue(currency ?? "EUR", out var r) ? r : 1m;
+    private static decimal GetRate(string? currency, Dictionary<string, decimal> rates) =>
+        rates.TryGetValue(currency ?? "EUR", out var r) ? r : 1m;
 
     private static decimal GetPeriodMultiplier(string? period, int? monthsActive) =>
         period == "MONTH" ? Math.Min(12, Math.Max(1, monthsActive ?? 12)) : 1m;

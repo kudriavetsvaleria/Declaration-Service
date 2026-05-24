@@ -49,27 +49,6 @@ public class InputValidationTests
         Assert.False(IsValid(model));
     }
 
-    [Fact]
-    public void UpdateProfileRequest_CountryCodeThreeChars_FailsValidation()
-    {
-        var model = new UpdateProfileRequest { CountryCode = "POL" };
-        Assert.False(IsValid(model));
-    }
-
-    [Fact]
-    public void UpdateProfileRequest_CountryCodeOneChar_FailsValidation()
-    {
-        var model = new UpdateProfileRequest { CountryCode = "P" };
-        Assert.False(IsValid(model));
-    }
-
-    [Fact]
-    public void UpdateProfileRequest_ValidTwoLetterCode_PassesValidation()
-    {
-        var model = new UpdateProfileRequest { CountryCode = "PL" };
-        Assert.True(IsValid(model));
-    }
-
     // ── ForgotPasswordRequest ────────────────────────────────────────────────
 
     [Fact]

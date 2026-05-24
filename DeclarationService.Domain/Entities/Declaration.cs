@@ -10,4 +10,8 @@ public class Declaration
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
     public DateTime? UpdatedAtUtc { get; set; }
     public DateTime? SubmittedAtUtc { get; set; }
+    public string? Name { get; set; }
+    public string? ProfileSnapshot { get; set; }
+    public string? WizardStepId { get; set; }
+    public string? VisitedSteps { get; set; }
 }

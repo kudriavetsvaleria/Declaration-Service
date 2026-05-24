@@ -49,7 +49,11 @@ public class DeclarationsController : ControllerBase
         var userId = GetUserId();
         var appRequest = new CreateDeclarationRequest(
             request.TaxYear,
-            request.CountryCode
+            request.CountryCode,
+            request.Name,
+            request.ProfileSnapshot,
+            request.WizardStepId,
+            request.VisitedSteps
         );
         try
         {
@@ -57,6 +61,10 @@ public class DeclarationsController : ControllerBase
             return Ok(result);
         }
         catch (ArgumentException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+        catch (InvalidOperationException ex)
         {
             return BadRequest(new { error = ex.Message });
         }
@@ -107,7 +115,11 @@ public class DeclarationsController : ControllerBase
         {
             var appRequest = new UpdateDeclarationRequest(
                 request.TaxYear,
-                request.CountryCode
+                request.CountryCode,
+                request.Name,
+                request.ProfileSnapshot,
+                request.WizardStepId,
+                request.VisitedSteps
             );
             var result = await _service.UpdateAsync(id, userId, isAdmin, appRequest, ct);
             return Ok(result);
@@ -115,6 +127,29 @@ public class DeclarationsController : ControllerBase
         catch (ArgumentException ex)
         {
             return BadRequest(new { error = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return Unauthorized(new { error = ex.Message });
+        }
+    }
+
+    [HttpDelete("{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
+    {
+        var userId = GetUserId();
+        var isAdmin = IsAdmin();
+        try
+        {
+            await _service.DeleteAsync(id, userId, isAdmin, ct);
+            return NoContent();
         }
         catch (InvalidOperationException ex)
         {

@@ -4,15 +4,6 @@ namespace DeclarationService.Application.Tax.Calculators;
 
 public class PolandCalculator : ICountryTaxCalculator
 {
-    // PLN-based exchange rates
-    private static readonly Dictionary<string, decimal> ExchangeRates = new()
-    {
-        ["PLN"] = 1m,
-        ["EUR"] = 4.30m,
-        ["USD"] = 4.00m,
-        ["GBP"] = 5.40m
-    };
-
     private const decimal FlatTaxRate = 0.19m;
     private const decimal YoungReliefLimit = 85528m;
     private const decimal SolidarityThreshold = 1_000_000m;
@@ -20,10 +11,12 @@ public class PolandCalculator : ICountryTaxCalculator
     private static readonly HashSet<string> SelfInsuredCategories = new() { "FREELANCE", "BUSINESS", "RENT", "OTHER" };
     private static readonly HashSet<string> SpecialTaxCategories = new() { "DIVIDEND", "INTEREST", "PROPERTY_SALE" };
 
+    public string BaseCurrency => "PLN";
+
     public bool CanHandle(string countryCode) =>
         string.Equals(countryCode, "PL", StringComparison.OrdinalIgnoreCase);
 
-    public TaxCalculationResult Calculate(TaxProfile profile)
+    public TaxCalculationResult Calculate(TaxProfile profile, Dictionary<string, decimal> exchangeRates)
     {
         var breakdown = new List<CalculationBreakdownItem>();
         var currencyBreakdown = new Dictionary<string, decimal>();
@@ -47,8 +40,8 @@ public class PolandCalculator : ICountryTaxCalculator
             var sourceCountry = (income.SourceCountry ?? "").ToUpperInvariant();
             var currency = income.Currency ?? "PLN";
 
-            var grossPLN = annualAmount * GetRate(currency);
-            taxPaidPLN += ToPLN(income.TaxWithheld, currency, income.Period, income.MonthsActive);
+            var grossPLN = annualAmount * GetRate(currency, exchangeRates);
+            taxPaidPLN += ToPLN(income.TaxWithheld, currency, income.Period, income.MonthsActive, exchangeRates);
 
             totalIncomePLN += grossPLN;
             currencyBreakdown[currency] = currencyBreakdown.GetValueOrDefault(currency) + annualAmount;
@@ -187,7 +180,7 @@ public class PolandCalculator : ICountryTaxCalculator
             if (profile.FilingMode == "JOINT_SPOUSE")
             {
                 var spouseIncomePLN = Math.Max(0m, profile.SpouseAnnualIncome ?? 0m) *
-                                      GetRate(profile.SpouseAnnualIncomeCurrency ?? "PLN");
+                                      GetRate(profile.SpouseAnnualIncomeCurrency ?? "PLN", exchangeRates);
                 var splitBase = Math.Max(0m, totalTaxableIncomePLN + spouseIncomePLN) / 2m;
                 regularTaxPLN = CalculateProgressiveTax(splitBase) * 2m;
                 breakdown.Add(new CalculationBreakdownItem { Section = "tax", Label = "Joint filing progressive PIT", Amount = regularTaxPLN, Base = splitBase, Currency = "PLN", Note = "Income split by 2 for calculation." });
@@ -246,7 +239,7 @@ public class PolandCalculator : ICountryTaxCalculator
         if (foreignReliefMethod == "CREDIT" && (profile.ForeignTaxRelief?.ForeignTaxPaid ?? 0m) > 0m)
         {
             var paidForeignTaxPLN = (profile.ForeignTaxRelief?.ForeignTaxPaid ?? 0m) *
-                                     GetRate(profile.ForeignTaxRelief?.Currency ?? "PLN");
+                                     GetRate(profile.ForeignTaxRelief?.Currency ?? "PLN", exchangeRates);
 
             var proportionalLimit = totalIncomePLN > 0m
                 ? regularTaxPLN * Math.Min(1m, foreignIncomePLN / totalIncomePLN)
@@ -415,12 +408,12 @@ public class PolandCalculator : ICountryTaxCalculator
         return age < 26;
     }
 
-    private static decimal GetRate(string? currency) =>
-        ExchangeRates.TryGetValue(currency ?? "PLN", out var r) ? r : 1m;
+    private static decimal GetRate(string? currency, Dictionary<string, decimal> rates) =>
+        rates.TryGetValue(currency ?? "PLN", out var r) ? r : 1m;
 
     private static decimal GetAnnualAmount(decimal amount, string? period, int? monthsActive) =>
         period == "MONTH" ? amount * Math.Min(12, Math.Max(1, monthsActive ?? 12)) : amount;
 
-    private static decimal ToPLN(decimal amount, string? currency, string? period, int? monthsActive) =>
-        GetAnnualAmount(amount, period, monthsActive) * GetRate(currency);
+    private static decimal ToPLN(decimal amount, string? currency, string? period, int? monthsActive, Dictionary<string, decimal> rates) =>
+        GetAnnualAmount(amount, period, monthsActive) * GetRate(currency, rates);
 }

@@ -4,17 +4,6 @@ namespace DeclarationService.Application.Tax.Calculators;
 
 public class UkraineCalculator : ICountryTaxCalculator
 {
-    // UAH-centric exchange rates
-    private static readonly Dictionary<string, decimal> ExchangeRates = new()
-    {
-        ["UAH"] = 1m,
-        ["EUR"] = 45.5m,
-        ["USD"] = 41.7m,
-        ["GBP"] = 52.9m,
-        ["PLN"] = 10.7m,
-        ["CZK"] = 1.8m
-    };
-
     private const decimal StandardPit             = 0.18m;
     private const decimal MilitaryLevyBefore2025  = 0.015m;
     private const decimal MilitaryLevyFrom2025    = 0.05m;
@@ -50,10 +39,12 @@ public class UkraineCalculator : ICountryTaxCalculator
     private static readonly HashSet<string> StandardCategories =
         new() { "EMPLOYMENT", "FREELANCE", "BUSINESS", "RENT", "ROYALTY", "PENSION", "OTHER" };
 
+    public string BaseCurrency => "UAH";
+
     public bool CanHandle(string countryCode) =>
         string.Equals(countryCode, "UA", StringComparison.OrdinalIgnoreCase);
 
-    public TaxCalculationResult Calculate(TaxProfile profile)
+    public TaxCalculationResult Calculate(TaxProfile profile, Dictionary<string, decimal> exchangeRates)
     {
         var breakdown = new List<CalculationBreakdownItem>();
         var currencyBreakdown = new Dictionary<string, decimal>();
@@ -62,7 +53,7 @@ public class UkraineCalculator : ICountryTaxCalculator
         var isFop = string.Equals(profile.EntrepreneurStatus, "FOP", StringComparison.OrdinalIgnoreCase);
         var fopGroup = profile.FopGroup ?? "3";
 
-        decimal totalIncomeUAH = 0m, taxPaidUAH = 0m;
+        decimal totalIncomeUAH = 0m, taxPaidUAH = 0m, autoEmployerWithheld = 0m;
         decimal standardBaseUAH = 0m, dividendBaseUAH = 0m, interestBaseUAH = 0m, propertySaleBaseUAH = 0m;
         decimal dividendTaxUAH = 0m, interestTaxUAH = 0m, propertySaleTaxUAH = 0m;
 
@@ -70,10 +61,21 @@ public class UkraineCalculator : ICountryTaxCalculator
         {
             var pm = GetPeriodMultiplier(income.Period, income.MonthsActive);
             var annualAmount = income.GrossAmount * pm;
-            var amountUAH = annualAmount * GetRate(income.Currency);
+            var amountUAH = annualAmount * GetRate(income.Currency, exchangeRates);
 
             totalIncomeUAH += amountUAH;
-            taxPaidUAH += income.TaxWithheld * pm * GetRate(income.Currency);
+
+            var isUaEmployerIncome = (income.Category is "EMPLOYMENT" or "PENSION") &&
+                string.Equals(income.SourceCountry, "UA", StringComparison.OrdinalIgnoreCase);
+
+            if (income.TaxWithheld > 0)
+                taxPaidUAH += income.TaxWithheld * pm * GetRate(income.Currency, exchangeRates);
+            else if (isUaEmployerIncome)
+            {
+                var withheld = amountUAH * (StandardPit + militaryRate);
+                taxPaidUAH += withheld;
+                autoEmployerWithheld += withheld;
+            }
 
             var curr = income.Currency ?? "UAH";
             currencyBreakdown[curr] = currencyBreakdown.GetValueOrDefault(curr) + annualAmount;
@@ -110,7 +112,7 @@ public class UkraineCalculator : ICountryTaxCalculator
         {
             var fopRevenueUAH = profile.FopAnnualRevenue is > 0m
                 ? profile.FopAnnualRevenue.Value
-                : GetFopRevenueFromIncomes(profile);
+                : GetFopRevenueFromIncomes(profile, exchangeRates);
 
             decimal fopTaxUAH = 0m, fopMilitaryUAH = 0m;
             string fopNote;
@@ -218,6 +220,13 @@ public class UkraineCalculator : ICountryTaxCalculator
             var remainingFop    = Math.Max(0m, estimatedFopTax - taxPaidUAH);
             var overpaymentFop  = Math.Max(0m, taxPaidUAH - estimatedFopTax);
 
+            if (autoEmployerWithheld > 0m)
+                breakdown.Add(new CalculationBreakdownItem
+                {
+                    Section = "payment", Label = "Утримано роботодавцем (ПДФО + ВЗ)",
+                    Amount = autoEmployerWithheld, Currency = "UAH",
+                    Note = "Розраховано: 18% ПДФО + 5% ВЗ з доходу від роботодавця-резидента України."
+                });
             breakdown.Add(new CalculationBreakdownItem { Section = "payment", Label = "Tax already paid / withheld", Amount = taxPaidUAH, Currency = "UAH" });
             breakdown.Add(new CalculationBreakdownItem
             {
@@ -290,7 +299,7 @@ public class UkraineCalculator : ICountryTaxCalculator
         if (profile.ForeignTaxRelief?.Method == "CREDIT" && profile.ForeignTaxRelief.ForeignTaxPaid > 0m)
         {
             foreignTaxCreditUAH = Math.Min(
-                profile.ForeignTaxRelief.ForeignTaxPaid * GetRate(profile.ForeignTaxRelief.Currency),
+                profile.ForeignTaxRelief.ForeignTaxPaid * GetRate(profile.ForeignTaxRelief.Currency, exchangeRates),
                 totalPitUAH);
             breakdown.Add(new CalculationBreakdownItem
             {
@@ -305,6 +314,13 @@ public class UkraineCalculator : ICountryTaxCalculator
         var overpayment  = remaining < 0m ? Math.Abs(remaining) : 0m;
         var remainingTaxUAH = Math.Max(0m, remaining);
 
+        if (autoEmployerWithheld > 0m)
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section = "payment", Label = "Утримано роботодавцем (ПДФО + ВЗ)",
+                Amount = autoEmployerWithheld, Currency = "UAH",
+                Note = "Розраховано: 18% ПДФО + 5% ВЗ з доходу від роботодавця-резидента України."
+            });
         breakdown.Add(new CalculationBreakdownItem { Section = "payment", Label = "Tax already paid / withheld", Amount = taxPaidUAH, Currency = "UAH" });
         breakdown.Add(new CalculationBreakdownItem
         {
@@ -343,7 +359,7 @@ public class UkraineCalculator : ICountryTaxCalculator
         return amount * PropertyThirdAndMore;
     }
 
-    private static decimal GetFopRevenueFromIncomes(TaxProfile profile)
+    private static decimal GetFopRevenueFromIncomes(TaxProfile profile, Dictionary<string, decimal> rates)
     {
         var categories = new HashSet<string> { "BUSINESS", "FREELANCE", "OTHER" };
         return profile.Incomes
@@ -351,7 +367,7 @@ public class UkraineCalculator : ICountryTaxCalculator
             .Sum(i =>
             {
                 var pm = GetPeriodMultiplier(i.Period, i.MonthsActive);
-                return i.GrossAmount * pm * GetRate(i.Currency);
+                return i.GrossAmount * pm * GetRate(i.Currency, rates);
             });
     }
 
@@ -378,8 +394,8 @@ public class UkraineCalculator : ICountryTaxCalculator
         return (disability, education, voluntary, donations, total);
     }
 
-    private static decimal GetRate(string? currency) =>
-        ExchangeRates.TryGetValue(currency ?? "UAH", out var r) ? r : 1m;
+    private static decimal GetRate(string? currency, Dictionary<string, decimal> rates) =>
+        rates.TryGetValue(currency ?? "UAH", out var r) ? r : 1m;
 
     private static decimal GetPeriodMultiplier(string? period, int? monthsActive) =>
         period == "MONTH" ? Math.Min(12, Math.Max(1, monthsActive ?? 12)) : 1m;

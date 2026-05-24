@@ -215,27 +215,6 @@ public class AuthController : ControllerBase
         user.FirstName = firstName;
         user.LastName  = lastName;
 
-        if (request.CountryCode is not null)
-        {
-            var code = request.CountryCode.Trim().ToUpperInvariant();
-            if (!IsValidCountryCode(code))
-                return BadRequest(new { error = "Невірний код країни" });
-            user.CountryCode = code;
-        }
-
-        if (request.DateOfBirth is not null)
-        {
-            if (!DateTime.TryParseExact(request.DateOfBirth, "yyyy-MM-dd",
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.None, out var dob))
-                return BadRequest(new { error = "Дата народження має бути у форматі yyyy-MM-dd" });
-
-            if (dob > DateTime.UtcNow || dob < new DateTime(1900, 1, 1))
-                return BadRequest(new { error = "Невірна дата народження" });
-
-            user.DateOfBirth = DateTime.SpecifyKind(dob, DateTimeKind.Utc);
-        }
-
         await _userRepository.UpdateAsync(user, ct);
         return Ok(BuildUserDto(user));
     }
@@ -420,14 +399,6 @@ public class AuthController : ControllerBase
 
     // ── Allowlist ────────────────────────────────────────────────────────────
 
-    private static readonly HashSet<string> AllowedCountryCodes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "BG", "PL", "DE", "ES", "FR", "CZ"
-    };
-
-    private static bool IsValidCountryCode(string code) =>
-        code.Length == 2 && AllowedCountryCodes.Contains(code);
-
     // ── DTO builders ─────────────────────────────────────────────────────────
 
     private static Contracts.UserDto BuildUserDto(DeclarationService.Domain.Entities.User user) => new()
@@ -440,8 +411,6 @@ public class AuthController : ControllerBase
         Role           = user.Role.ToString(),
         EmailConfirmed = user.EmailConfirmed,
         HasGoogleAuth  = user.GoogleId is not null,
-        CountryCode    = string.IsNullOrEmpty(user.CountryCode) ? null : user.CountryCode,
-        DateOfBirth    = user.DateOfBirth?.ToString("yyyy-MM-dd"),
         LastLoginAtUtc = user.LastLoginAtUtc?.ToString("O"),
     };
 
