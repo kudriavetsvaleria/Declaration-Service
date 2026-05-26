@@ -4,18 +4,38 @@ namespace DeclarationService.Application.Tax.Calculators;
 
 public class FranceCalculator : ICountryTaxCalculator
 {
-    // 2025 brackets for 2024 income (Loi de finances 2025, +1.8% indexation)
-    private static readonly (decimal From, decimal To, decimal Rate)[] Brackets =
+    // FR income tax brackets by tax year (income earned in that year, filed the following spring).
+    // Sources: Loi de finances 2023/2024/2025 — indexed annually for inflation.
+    private static (decimal From, decimal To, decimal Rate)[] GetBrackets(int taxYear) => taxYear switch
     {
-        (0m,      11497m,  0.00m),
-        (11497m,  29315m,  0.11m),
-        (29315m,  83823m,  0.30m),
-        (83823m,  180294m, 0.41m),
-        (180294m, decimal.MaxValue, 0.45m)
+        >= 2024 => new (decimal, decimal, decimal)[]   // LFI 2025: +1.8% vs 2023 income
+        {
+            (0m,      11497m,  0.00m),
+            (11497m,  29315m,  0.11m),
+            (29315m,  83823m,  0.30m),
+            (83823m,  180294m, 0.41m),
+            (180294m, decimal.MaxValue, 0.45m)
+        },
+        2023 => new (decimal, decimal, decimal)[]      // LFI 2024: +4.8% vs 2022 income
+        {
+            (0m,      11294m,  0.00m),
+            (11294m,  28797m,  0.11m),
+            (28797m,  82341m,  0.30m),
+            (82341m,  177106m, 0.41m),
+            (177106m, decimal.MaxValue, 0.45m)
+        },
+        _ => new (decimal, decimal, decimal)[]         // LFI 2023 (2022 and earlier income): +5.4%
+        {
+            (0m,      10777m,  0.00m),
+            (10777m,  27478m,  0.11m),
+            (27478m,  78570m,  0.30m),
+            (78570m,  168994m, 0.41m),
+            (168994m, decimal.MaxValue, 0.45m)
+        }
     };
 
-    // PFU 2025: 12.8% IR + 18.6% PS = 31.4%
-    private const decimal FlatInvestmentRate = 0.314m;
+    // PFU (Prélèvement Forfaitaire Unique): 12.8% IR + 17.2% PS = 30% through 2024.
+    private static decimal GetFlatInvestmentRate(int taxYear) => taxYear >= 2025 ? 0.314m : 0.30m;
     private const decimal DonationCapRatio   = 0.20m;
     private const decimal VoluntaryCap       = 12000m;
     private const decimal SalaryAllowanceMin = 504m;
@@ -33,13 +53,14 @@ public class FranceCalculator : ICountryTaxCalculator
     {
         var breakdown = new List<CalculationBreakdownItem>();
         var currencyBreakdown = new Dictionary<string, decimal>();
+        var yearFraction = GetResidenceFraction(profile, profile.ResidencePeriods.FirstOrDefault()?.Country ?? "FR");
 
         decimal totalIncomeEUR = 0m, taxPaidEUR = 0m;
         decimal specialBaseEUR = 0m, regularIncomeEUR = 0m, employmentIncomeEUR = 0m;
 
         foreach (var income in profile.Incomes)
         {
-            var pm = GetPeriodMultiplier(income.Period, income.MonthsActive);
+            var pm = GetPeriodMultiplier(income.Period, income.MonthsActive, yearFraction);
             var annualAmount = income.GrossAmount * pm;
             var grossEUR = annualAmount * GetRate(income.Currency, exchangeRates);
             totalIncomeEUR += grossEUR;
@@ -85,8 +106,8 @@ public class FranceCalculator : ICountryTaxCalculator
         });
 
         // Progressive tax on income-per-part, then multiply back
-        var regularTaxEUR = ProgressiveTax(taxableRegularEUR / parts) * parts;
-        var investmentTaxEUR = specialBaseEUR * FlatInvestmentRate;
+        var regularTaxEUR = ProgressiveTax(taxableRegularEUR / parts, profile.TaxYear) * parts;
+        var investmentTaxEUR = specialBaseEUR * GetFlatInvestmentRate(profile.TaxYear);
 
         breakdown.Add(new CalculationBreakdownItem
         {
@@ -98,7 +119,7 @@ public class FranceCalculator : ICountryTaxCalculator
             breakdown.Add(new CalculationBreakdownItem
             {
                 Section = "tax", Label = "Investment income tax (PFU)",
-                Amount = investmentTaxEUR, Base = specialBaseEUR, Rate = FlatInvestmentRate, Currency = "EUR"
+                Amount = investmentTaxEUR, Base = specialBaseEUR, Rate = GetFlatInvestmentRate(profile.TaxYear), Currency = "EUR"
             });
 
         var estimatedTaxEUR = regularTaxEUR + investmentTaxEUR;
@@ -140,11 +161,11 @@ public class FranceCalculator : ICountryTaxCalculator
         };
     }
 
-    private static decimal ProgressiveTax(decimal baseAmount)
+    private static decimal ProgressiveTax(decimal baseAmount, int taxYear)
     {
         var b = Math.Max(0m, baseAmount);
         var tax = 0m;
-        foreach (var (from, to, rate) in Brackets)
+        foreach (var (from, to, rate) in GetBrackets(taxYear))
         {
             if (b <= from) break;
             var upper = to == decimal.MaxValue ? b : to;
@@ -196,6 +217,20 @@ public class FranceCalculator : ICountryTaxCalculator
     private static decimal GetRate(string? currency, Dictionary<string, decimal> rates) =>
         rates.TryGetValue(currency ?? "EUR", out var r) ? r : 1m;
 
-    private static decimal GetPeriodMultiplier(string? period, int? monthsActive) =>
-        period == "MONTH" ? Math.Min(12, Math.Max(1, monthsActive ?? 12)) : 1m;
+    private static decimal GetPeriodMultiplier(string? period, int? monthsActive, decimal yearFraction = 1m) =>
+        period == "MONTH" ? Math.Min(12, Math.Max(1, monthsActive ?? 12)) : yearFraction;
+
+    private static decimal GetResidenceFraction(TaxProfile profile, string countryCode)
+    {
+        var cc = countryCode.ToUpperInvariant();
+        var days = 0;
+        foreach (var p in profile.ResidencePeriods)
+        {
+            if (!string.Equals(p.Country, cc, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!DateTime.TryParse(p.Start, out var start) || !DateTime.TryParse(p.End, out var end)) continue;
+            days += Math.Max(0, (end - start).Days + 1);
+        }
+        var daysInYear = DateTime.IsLeapYear(profile.TaxYear) ? 366m : 365m;
+        return Math.Min(1m, Math.Max(0m, days / daysInYear));
+    }
 }

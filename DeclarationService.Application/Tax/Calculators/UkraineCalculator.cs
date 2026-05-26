@@ -52,6 +52,7 @@ public class UkraineCalculator : ICountryTaxCalculator
         var militaryRate = profile.TaxYear >= 2025 ? MilitaryLevyFrom2025 : MilitaryLevyBefore2025;
         var isFop = string.Equals(profile.EntrepreneurStatus, "FOP", StringComparison.OrdinalIgnoreCase);
         var fopGroup = profile.FopGroup ?? "3";
+        var yearFraction = GetResidenceFraction(profile, profile.ResidencePeriods.FirstOrDefault()?.Country ?? "UA");
 
         decimal totalIncomeUAH = 0m, taxPaidUAH = 0m, autoEmployerWithheld = 0m;
         decimal standardBaseUAH = 0m, dividendBaseUAH = 0m, interestBaseUAH = 0m, propertySaleBaseUAH = 0m;
@@ -59,7 +60,7 @@ public class UkraineCalculator : ICountryTaxCalculator
 
         foreach (var income in profile.Incomes)
         {
-            var pm = GetPeriodMultiplier(income.Period, income.MonthsActive);
+            var pm = GetPeriodMultiplier(income.Period, income.MonthsActive, yearFraction);
             var annualAmount = income.GrossAmount * pm;
             var amountUAH = annualAmount * GetRate(income.Currency, exchangeRates);
 
@@ -69,13 +70,16 @@ public class UkraineCalculator : ICountryTaxCalculator
                 string.Equals(income.SourceCountry, "UA", StringComparison.OrdinalIgnoreCase);
 
             if (income.TaxWithheld > 0)
+                // User entered explicit withheld amount
                 taxPaidUAH += income.TaxWithheld * pm * GetRate(income.Currency, exchangeRates);
-            else if (isUaEmployerIncome)
+            else if (isUaEmployerIncome && income.HasProofOfTax)
             {
+                // User confirmed employer withheld but didn't enter exact amount — auto-calculate
                 var withheld = amountUAH * (StandardPit + militaryRate);
                 taxPaidUAH += withheld;
                 autoEmployerWithheld += withheld;
             }
+            // If HasProofOfTax is false (toggle OFF) — do not assume any withholding
 
             var curr = income.Currency ?? "UAH";
             currencyBreakdown[curr] = currencyBreakdown.GetValueOrDefault(curr) + annualAmount;
@@ -361,12 +365,13 @@ public class UkraineCalculator : ICountryTaxCalculator
 
     private static decimal GetFopRevenueFromIncomes(TaxProfile profile, Dictionary<string, decimal> rates)
     {
+        var yf = GetResidenceFraction(profile, profile.ResidencePeriods.FirstOrDefault()?.Country ?? "UA");
         var categories = new HashSet<string> { "BUSINESS", "FREELANCE", "OTHER" };
         return profile.Incomes
             .Where(i => categories.Contains(i.Category))
             .Sum(i =>
             {
-                var pm = GetPeriodMultiplier(i.Period, i.MonthsActive);
+                var pm = GetPeriodMultiplier(i.Period, i.MonthsActive, yf);
                 return i.GrossAmount * pm * GetRate(i.Currency, rates);
             });
     }
@@ -397,6 +402,20 @@ public class UkraineCalculator : ICountryTaxCalculator
     private static decimal GetRate(string? currency, Dictionary<string, decimal> rates) =>
         rates.TryGetValue(currency ?? "UAH", out var r) ? r : 1m;
 
-    private static decimal GetPeriodMultiplier(string? period, int? monthsActive) =>
-        period == "MONTH" ? Math.Min(12, Math.Max(1, monthsActive ?? 12)) : 1m;
+    private static decimal GetPeriodMultiplier(string? period, int? monthsActive, decimal yearFraction = 1m) =>
+        period == "MONTH" ? Math.Min(12, Math.Max(1, monthsActive ?? 12)) : yearFraction;
+
+    private static decimal GetResidenceFraction(TaxProfile profile, string countryCode)
+    {
+        var cc = countryCode.ToUpperInvariant();
+        var days = 0;
+        foreach (var p in profile.ResidencePeriods)
+        {
+            if (!string.Equals(p.Country, cc, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!DateTime.TryParse(p.Start, out var start) || !DateTime.TryParse(p.End, out var end)) continue;
+            days += Math.Max(0, (end - start).Days + 1);
+        }
+        var daysInYear = DateTime.IsLeapYear(profile.TaxYear) ? 366m : 365m;
+        return Math.Min(1m, Math.Max(0m, days / daysInYear));
+    }
 }

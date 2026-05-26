@@ -24,6 +24,7 @@ public class BulgariaCalculator : ICountryTaxCalculator
     {
         var breakdown = new List<CalculationBreakdownItem>();
         var currencyBreakdown = new Dictionary<string, decimal>();
+        var yearFraction = GetResidenceFraction(profile, profile.ResidencePeriods.FirstOrDefault()?.Country ?? "BG");
 
         decimal totalIncomeBGN = 0m;
         decimal taxPaidBGN = 0m;
@@ -33,7 +34,7 @@ public class BulgariaCalculator : ICountryTaxCalculator
         {
             var rate = GetRate(income.Currency, exchangeRates);
             var isEmployerPaid = EmployerPaidCategories.Contains(income.Category);
-            var periodMultiplier = GetPeriodMultiplier(income.Period, income.MonthsActive);
+            var periodMultiplier = GetPeriodMultiplier(income.Period, income.MonthsActive, yearFraction);
             var annualAmount = income.GrossAmount * periodMultiplier;
 
             decimal grossBGN;
@@ -97,7 +98,7 @@ public class BulgariaCalculator : ICountryTaxCalculator
                 .Sum(i =>
                 {
                     var r = GetRate(i.Currency, exchangeRates);
-                    var pm = GetPeriodMultiplier(i.Period, i.MonthsActive);
+                    var pm = GetPeriodMultiplier(i.Period, i.MonthsActive, yearFraction);
                     return i.GrossAmount * pm * r;
                 });
 
@@ -144,7 +145,7 @@ public class BulgariaCalculator : ICountryTaxCalculator
         foreach (var income in profile.Incomes)
         {
             var r = GetRate(income.Currency, exchangeRates);
-            var pm = GetPeriodMultiplier(income.Period, income.MonthsActive);
+            var pm = GetPeriodMultiplier(income.Period, income.MonthsActive, yearFraction);
             var incomeBGN = income.GrossAmount * pm * r;
 
             switch (income.Category)
@@ -330,6 +331,20 @@ public class BulgariaCalculator : ICountryTaxCalculator
     private static decimal GetRate(string? currency, Dictionary<string, decimal> rates) =>
         rates.TryGetValue(currency ?? "BGN", out var r) ? r : 1m;
 
-    private static decimal GetPeriodMultiplier(string? period, int? monthsActive) =>
-        period == "MONTH" ? Math.Min(12, Math.Max(1, monthsActive ?? 12)) : 1m;
+    private static decimal GetPeriodMultiplier(string? period, int? monthsActive, decimal yearFraction = 1m) =>
+        period == "MONTH" ? Math.Min(12, Math.Max(1, monthsActive ?? 12)) : yearFraction;
+
+    private static decimal GetResidenceFraction(TaxProfile profile, string countryCode)
+    {
+        var cc = countryCode.ToUpperInvariant();
+        var days = 0;
+        foreach (var p in profile.ResidencePeriods)
+        {
+            if (!string.Equals(p.Country, cc, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!DateTime.TryParse(p.Start, out var start) || !DateTime.TryParse(p.End, out var end)) continue;
+            days += Math.Max(0, (end - start).Days + 1);
+        }
+        var daysInYear = DateTime.IsLeapYear(profile.TaxYear) ? 366m : 365m;
+        return Math.Min(1m, Math.Max(0m, days / daysInYear));
+    }
 }

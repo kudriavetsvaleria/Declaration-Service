@@ -14,15 +14,28 @@ public class SpainCalculator : ICountryTaxCalculator
         (60000m, decimal.MaxValue, 0.45m)
     };
 
-    // Savings income brackets (rentas del ahorro)
-    private static readonly (decimal From, decimal To, decimal Rate)[] SavingsBrackets =
+    // Savings income brackets (rentas del ahorro) — year-specific.
+    // 2023 LFI added 27%/28% top brackets for amounts above 200k/300k EUR.
+    // Source: AEAT / Ley de PGE 2023.
+    private static (decimal From, decimal To, decimal Rate)[] GetSavingsBrackets(int taxYear)
     {
-        (0m,      6000m,   0.19m),
-        (6000m,   50000m,  0.21m),
-        (50000m,  200000m, 0.23m),
-        (200000m, 300000m, 0.27m),
-        (300000m, decimal.MaxValue, 0.28m)
-    };
+        if (taxYear >= 2023)
+            return new (decimal, decimal, decimal)[]   // 2023+: 5 brackets
+            {
+                (0m,      6000m,   0.19m),
+                (6000m,   50000m,  0.21m),
+                (50000m,  200000m, 0.23m),
+                (200000m, 300000m, 0.27m),
+                (300000m, decimal.MaxValue, 0.28m)
+            };
+        return new (decimal, decimal, decimal)[]       // ≤2022: 4 brackets (max 26%)
+        {
+            (0m,      6000m,   0.19m),
+            (6000m,   50000m,  0.21m),
+            (50000m,  200000m, 0.23m),
+            (200000m, decimal.MaxValue, 0.26m)
+        };
+    }
 
     // Regional brackets per autonomous community (tramo autonómico, 2024)
     private static readonly Dictionary<string, (decimal From, decimal To, decimal Rate)[]> RegionalBrackets = new()
@@ -108,13 +121,14 @@ public class SpainCalculator : ICountryTaxCalculator
     {
         var breakdown = new List<CalculationBreakdownItem>();
         var currencyBreakdown = new Dictionary<string, decimal>();
+        var yearFraction = GetResidenceFraction(profile, profile.ResidencePeriods.FirstOrDefault()?.Country ?? "ES");
 
         decimal totalIncomeEUR = 0m, taxPaidEUR = 0m;
         decimal specialBaseEUR = 0m, regularIncomeEUR = 0m, employmentIncomeEUR = 0m;
 
         foreach (var income in profile.Incomes)
         {
-            var pm = GetPeriodMultiplier(income.Period, income.MonthsActive);
+            var pm = GetPeriodMultiplier(income.Period, income.MonthsActive, yearFraction);
             var annualAmount = income.GrossAmount * pm;
             var grossEUR = annualAmount * GetRate(income.Currency, exchangeRates);
             totalIncomeEUR += grossEUR;
@@ -152,7 +166,7 @@ public class SpainCalculator : ICountryTaxCalculator
         });
 
         var stateTaxEUR    = ApplyBrackets(taxableRegularEUR, StateBrackets);
-        var savingsTaxEUR  = ApplyBrackets(specialBaseEUR, SavingsBrackets);
+        var savingsTaxEUR  = ApplyBrackets(specialBaseEUR, GetSavingsBrackets(profile.TaxYear));
 
         var community     = profile.AutonomousCommunity ?? "";
         var communityName = CommunityNames.TryGetValue(community, out var cn) ? cn : community;
@@ -270,6 +284,20 @@ public class SpainCalculator : ICountryTaxCalculator
     private static decimal GetRate(string? currency, Dictionary<string, decimal> rates) =>
         rates.TryGetValue(currency ?? "EUR", out var r) ? r : 1m;
 
-    private static decimal GetPeriodMultiplier(string? period, int? monthsActive) =>
-        period == "MONTH" ? Math.Min(12, Math.Max(1, monthsActive ?? 12)) : 1m;
+    private static decimal GetPeriodMultiplier(string? period, int? monthsActive, decimal yearFraction = 1m) =>
+        period == "MONTH" ? Math.Min(12, Math.Max(1, monthsActive ?? 12)) : yearFraction;
+
+    private static decimal GetResidenceFraction(TaxProfile profile, string countryCode)
+    {
+        var cc = countryCode.ToUpperInvariant();
+        var days = 0;
+        foreach (var p in profile.ResidencePeriods)
+        {
+            if (!string.Equals(p.Country, cc, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!DateTime.TryParse(p.Start, out var start) || !DateTime.TryParse(p.End, out var end)) continue;
+            days += Math.Max(0, (end - start).Days + 1);
+        }
+        var daysInYear = DateTime.IsLeapYear(profile.TaxYear) ? 366m : 365m;
+        return Math.Min(1m, Math.Max(0m, days / daysInYear));
+    }
 }

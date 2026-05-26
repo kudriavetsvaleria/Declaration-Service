@@ -4,18 +4,26 @@ namespace DeclarationService.Application.Tax.Calculators;
 
 public class GermanyCalculator : ICountryTaxCalculator
 {
-    // 2025 EStG §32a thresholds
-    private const decimal BasicAllowance       = 12096m;  // Grundfreibetrag
-    private const decimal ZoneOneEnd           = 17443m;
-    private const decimal ZoneTwoEnd           = 68480m;
-    private const decimal ZoneThreeEnd         = 277826m;
-    private const decimal SolidaritySurcharge  = 0.055m;
-    private const decimal SoliThreshold        = 18130m;
-    private const decimal InvestmentTaxRate    = 0.26375m;
-    private const decimal EmploymentAllowance  = 1230m;
-    private const decimal VoluntaryCapEUR      = 27566m;
-    private const decimal DonationCapRatio     = 0.20m;
-    private const decimal DisabilityDeduction  = 3700m;
+    // EStG §32a constants (year-independent)
+    private const decimal ZoneThreeEnd        = 277826m;
+    private const decimal SolidaritySurcharge = 0.055m;
+    private const decimal SoliThreshold       = 18130m;
+    private const decimal InvestmentTaxRate   = 0.26375m;
+    private const decimal EmploymentAllowance = 1230m;
+    private const decimal VoluntaryCapEUR     = 27566m;
+    private const decimal DonationCapRatio    = 0.20m;
+    private const decimal DisabilityDeduction = 3700m;
+
+    // Year-specific EStG §32a bracket thresholds (cold-progression adjustments).
+    // Sources: JStG 2022/2023, Inflationsausgleichsgesetz 2024, Steuerfortentwicklungsgesetz 2025.
+    private record DeBrackets(decimal B1, decimal B2, decimal B3, decimal CoefA, decimal CoefB);
+
+    private static DeBrackets GetBrackets(int taxYear) => taxYear switch
+    {
+        >= 2025 => new(12096m, 17443m, 68480m, 979.18m, 192.59m),
+        2024    => new(11784m, 17005m, 66760m, 941.74m, 191.73m),
+        _       => new(10908m, 15999m, 62809m, 979.18m, 192.59m),  // 2023 and earlier
+    };
 
     private static readonly HashSet<string> SelfInsuredCategories =
         new() { "FREELANCE", "BUSINESS", "RENT", "OTHER" };
@@ -31,13 +39,14 @@ public class GermanyCalculator : ICountryTaxCalculator
     {
         var breakdown = new List<CalculationBreakdownItem>();
         var currencyBreakdown = new Dictionary<string, decimal>();
+        var yearFraction = GetResidenceFraction(profile, profile.ResidencePeriods.FirstOrDefault()?.Country ?? "DE");
 
         decimal totalIncomeEUR = 0m, taxPaidEUR = 0m;
         decimal specialBaseEUR = 0m, regularIncomeEUR = 0m, employmentIncomeEUR = 0m;
 
         foreach (var income in profile.Incomes)
         {
-            var pm = GetPeriodMultiplier(income.Period, income.MonthsActive);
+            var pm = GetPeriodMultiplier(income.Period, income.MonthsActive, yearFraction);
             var annualAmount = income.GrossAmount * pm;
             var grossEUR = annualAmount * GetRate(income.Currency, exchangeRates);
             totalIncomeEUR += grossEUR;
@@ -90,7 +99,7 @@ public class GermanyCalculator : ICountryTaxCalculator
             Amount = appliedDeduction, Base = preDeductionTaxable, Currency = "EUR"
         });
 
-        var regularTaxEUR = ProgressiveTax(taxableRegularEUR);
+        var regularTaxEUR = ProgressiveTax(taxableRegularEUR, profile.TaxYear);
         var soliEUR = regularTaxEUR > SoliThreshold ? (regularTaxEUR - SoliThreshold) * SolidaritySurcharge : 0m;
         var investmentTaxEUR = specialBaseEUR * InvestmentTaxRate;
 
@@ -139,28 +148,32 @@ public class GermanyCalculator : ICountryTaxCalculator
         };
     }
 
-    // EStG §32a 2025 — polynomial formula (matches frontend de/calculations.ts exactly)
-    private static decimal ProgressiveTax(decimal baseAmount)
+    // EStG §32a polynomial formula — year-specific bracket thresholds, coefficients from §32a Abs. 1.
+    private static decimal ProgressiveTax(decimal baseAmount, int taxYear)
     {
         var b = Math.Max(0m, baseAmount);
-        if (b <= BasicAllowance) return 0m;
+        var (b1, b2, b3, coefA, coefB) = GetBrackets(taxYear);
 
-        if (b <= ZoneOneEnd)
+        if (b <= b1) return 0m;
+
+        if (b <= b2)
         {
-            var y = (b - BasicAllowance) / 10000m;
-            return (979.18m * y + 1400m) * y;
+            var y = (b - b1) / 10000m;
+            return (coefA * y + 1400m) * y;
         }
 
-        var taxAtB2 = (decimal)((double)((979.18m * ((ZoneOneEnd - BasicAllowance) / 10000m)) + 1400m) * (double)((ZoneOneEnd - BasicAllowance) / 10000m));
+        var yB2 = (b2 - b1) / 10000m;
+        var taxAtB2 = (coefA * yB2 + 1400m) * yB2;
 
-        if (b <= ZoneTwoEnd)
+        if (b <= b3)
         {
-            var z = (b - ZoneOneEnd) / 10000m;
-            return (192.59m * z + 2397m) * z + taxAtB2;
+            var z = (b - b2) / 10000m;
+            return (coefB * z + 2397m) * z + taxAtB2;
         }
 
-        var taxAtB3 = (decimal)((double)((192.59m * ((ZoneTwoEnd - ZoneOneEnd) / 10000m)) + 2397m) * (double)((ZoneTwoEnd - ZoneOneEnd) / 10000m)) + taxAtB2;
-        var c3 = 0.42m * ZoneTwoEnd - taxAtB3;
+        var zB3 = (b3 - b2) / 10000m;
+        var taxAtB3 = (coefB * zB3 + 2397m) * zB3 + taxAtB2;
+        var c3 = 0.42m * b3 - taxAtB3;
 
         if (b <= ZoneThreeEnd)
             return 0.42m * b - c3;
@@ -193,6 +206,20 @@ public class GermanyCalculator : ICountryTaxCalculator
     private static decimal GetRate(string? currency, Dictionary<string, decimal> rates) =>
         rates.TryGetValue(currency ?? "EUR", out var r) ? r : 1m;
 
-    private static decimal GetPeriodMultiplier(string? period, int? monthsActive) =>
-        period == "MONTH" ? Math.Min(12, Math.Max(1, monthsActive ?? 12)) : 1m;
+    private static decimal GetPeriodMultiplier(string? period, int? monthsActive, decimal yearFraction = 1m) =>
+        period == "MONTH" ? Math.Min(12, Math.Max(1, monthsActive ?? 12)) : yearFraction;
+
+    private static decimal GetResidenceFraction(TaxProfile profile, string countryCode)
+    {
+        var cc = countryCode.ToUpperInvariant();
+        var days = 0;
+        foreach (var p in profile.ResidencePeriods)
+        {
+            if (!string.Equals(p.Country, cc, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!DateTime.TryParse(p.Start, out var start) || !DateTime.TryParse(p.End, out var end)) continue;
+            days += Math.Max(0, (end - start).Days + 1);
+        }
+        var daysInYear = DateTime.IsLeapYear(profile.TaxYear) ? 366m : 365m;
+        return Math.Min(1m, Math.Max(0m, days / daysInYear));
+    }
 }

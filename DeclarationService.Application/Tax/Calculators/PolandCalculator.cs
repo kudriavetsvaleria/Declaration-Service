@@ -34,14 +34,16 @@ public class PolandCalculator : ICountryTaxCalculator
         decimal interestIncomePLN = 0m;
         decimal propertySaleIncomePLN = 0m;
 
+        var yearFraction = GetResidenceFraction(profile, profile.ResidencePeriods.FirstOrDefault()?.Country ?? "PL");
+
         foreach (var income in profile.Incomes)
         {
-            var annualAmount = GetAnnualAmount(income.GrossAmount, income.Period, income.MonthsActive);
+            var annualAmount = GetAnnualAmount(income.GrossAmount, income.Period, income.MonthsActive, yearFraction);
             var sourceCountry = (income.SourceCountry ?? "").ToUpperInvariant();
             var currency = income.Currency ?? "PLN";
 
             var grossPLN = annualAmount * GetRate(currency, exchangeRates);
-            taxPaidPLN += ToPLN(income.TaxWithheld, currency, income.Period, income.MonthsActive, exchangeRates);
+            taxPaidPLN += ToPLN(income.TaxWithheld, currency, income.Period, income.MonthsActive, exchangeRates, yearFraction);
 
             totalIncomePLN += grossPLN;
             currencyBreakdown[currency] = currencyBreakdown.GetValueOrDefault(currency) + annualAmount;
@@ -411,9 +413,23 @@ public class PolandCalculator : ICountryTaxCalculator
     private static decimal GetRate(string? currency, Dictionary<string, decimal> rates) =>
         rates.TryGetValue(currency ?? "PLN", out var r) ? r : 1m;
 
-    private static decimal GetAnnualAmount(decimal amount, string? period, int? monthsActive) =>
-        period == "MONTH" ? amount * Math.Min(12, Math.Max(1, monthsActive ?? 12)) : amount;
+    private static decimal GetAnnualAmount(decimal amount, string? period, int? monthsActive, decimal yearFraction = 1m) =>
+        period == "MONTH" ? amount * Math.Min(12, Math.Max(1, monthsActive ?? 12)) : amount * yearFraction;
 
-    private static decimal ToPLN(decimal amount, string? currency, string? period, int? monthsActive, Dictionary<string, decimal> rates) =>
-        GetAnnualAmount(amount, period, monthsActive) * GetRate(currency, rates);
+    private static decimal ToPLN(decimal amount, string? currency, string? period, int? monthsActive, Dictionary<string, decimal> rates, decimal yearFraction = 1m) =>
+        GetAnnualAmount(amount, period, monthsActive, yearFraction) * GetRate(currency, rates);
+
+    private static decimal GetResidenceFraction(TaxProfile profile, string countryCode)
+    {
+        var cc = countryCode.ToUpperInvariant();
+        var days = 0;
+        foreach (var p in profile.ResidencePeriods)
+        {
+            if (!string.Equals(p.Country, cc, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!DateTime.TryParse(p.Start, out var start) || !DateTime.TryParse(p.End, out var end)) continue;
+            days += Math.Max(0, (end - start).Days + 1);
+        }
+        var daysInYear = DateTime.IsLeapYear(profile.TaxYear) ? 366m : 365m;
+        return Math.Min(1m, Math.Max(0m, days / daysInYear));
+    }
 }
