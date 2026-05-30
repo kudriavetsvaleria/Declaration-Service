@@ -2,32 +2,129 @@ using DeclarationService.Domain.Tax;
 
 namespace DeclarationService.Application.Tax.Calculators;
 
+/// <summary>
+/// German personal income tax calculator.
+/// Legal basis: EStG (Einkommensteuergesetz), 2024/2025 edition.
+/// Sources: JStG 2022/2023, Inflationsausgleichsgesetz 2024, Steuerfortentwicklungsgesetz 2025.
+/// </summary>
 public class GermanyCalculator : ICountryTaxCalculator
 {
-    // EStG §32a constants (year-independent)
-    private const decimal ZoneThreeEnd        = 277826m;
-    private const decimal SolidaritySurcharge = 0.055m;
-    private const decimal SoliThreshold       = 18130m;
-    private const decimal InvestmentTaxRate   = 0.26375m;
-    private const decimal EmploymentAllowance = 1230m;
-    private const decimal VoluntaryCapEUR     = 27566m;
-    private const decimal DonationCapRatio    = 0.20m;
-    private const decimal DisabilityDeduction = 3700m;
-
-    // Year-specific EStG §32a bracket thresholds (cold-progression adjustments).
-    // Sources: JStG 2022/2023, Inflationsausgleichsgesetz 2024, Steuerfortentwicklungsgesetz 2025.
+    // ── EStG §32a bracket parameters (year-specific) ──────────────────────────
     private record DeBrackets(decimal B1, decimal B2, decimal B3, decimal CoefA, decimal CoefB);
 
     private static DeBrackets GetBrackets(int taxYear) => taxYear switch
     {
-        >= 2025 => new(12096m, 17443m, 68480m, 979.18m, 192.59m),
-        2024    => new(11784m, 17005m, 66760m, 941.74m, 191.73m),
-        _       => new(10908m, 15999m, 62809m, 979.18m, 192.59m),  // 2023 and earlier
+        >= 2025 => new(12_096m, 17_443m, 68_480m, 979.18m, 192.59m),
+        2024    => new(11_784m, 17_005m, 66_760m, 941.74m, 191.73m),
+        _       => new(10_908m, 15_999m, 62_809m, 979.18m, 192.59m)  // 2023 and earlier
     };
+
+    // ── Zone 4 (45% Reichensteuer) — §32a Abs. 1 Nr. 5 EStG ──────────────────
+    // Threshold raised in 2023 (Steuerentlastungsgesetz 2022); now adjusted annually.
+    private static decimal GetZone4Start(int taxYear) => taxYear switch
+    {
+        >= 2025 => 277_826m,  // Steuerfortentwicklungsgesetz 2025 (уточнити після набрання чинності)
+        2024    => 277_826m,
+        2023    => 277_826m,
+        _       => 270_501m   // до 2022
+    };
+
+    // ── Solidarity surcharge (Solidaritätszuschlag) ───────────────────────────
+    // Abolished for most taxpayers from 2021; still applies to high earners (§3 SolzG 1995).
+    // Freigrenze (single): if ESt ≤ threshold → SolZ = 0; above → 5.5% Milderungszone, then flat.
+    private const decimal SoliRate = 0.055m;
+    private static decimal GetSoliThreshold(int taxYear) => taxYear switch
+    {
+        >= 2025 => 19_950m,   // Steuerfortentwicklungsgesetz 2025 (очікуване підвищення)
+        2024    => 18_130m,
+        2023    => 17_543m,
+        2022    => 16_956m,
+        _       => 16_956m    // 2021: перший рік часткового скасування
+    };
+
+    // ── Abgeltungssteuer — investment income final tax ─────────────────────────
+    // 25% KapESt + 5.5% Soli = 26.375% (§20 i.V.m. §32d EStG). Stable.
+    private const decimal InvestmentTaxRate = 0.26375m;
+
+    // ── Sparer-Pauschbetrag (savings/investment tax-free allowance) ───────────
+    // §20 Abs. 9 EStG: 1,000 EUR (single) / 2,000 EUR (joint) from 2023.
+    // Previously: 801 EUR (single) / 1,602 EUR (joint) through 2022.
+    private static decimal GetSparerPauschbetrag(int taxYear, bool jointFiling) =>
+        taxYear >= 2023
+            ? (jointFiling ? 2_000m : 1_000m)
+            : (jointFiling ? 1_602m : 801m);
+
+    // ── Arbeitnehmer-Pauschbetrag (employment expense lump sum) ───────────────
+    // §9a Satz 1 Nr. 1a EStG.
+    private static decimal GetEmploymentAllowance(int taxYear) => taxYear switch
+    {
+        >= 2022 => 1_230m,
+        _       => 1_000m   // до 2022: 1 000 EUR
+    };
+
+    // ── Vorsorgeaufwendungen cap (§10 Abs. 3 EStG) ────────────────────────────
+    // Максимальна сума відрахування базових пенсійних внесків (DRV / Rürup).
+    private static decimal GetVoluntaryCap(int taxYear) => taxYear switch
+    {
+        >= 2025 => 28_750m,   // очікуване підвищення
+        2024    => 27_566m,
+        2023    => 26_528m,
+        _       => 25_787m    // 2022
+    };
+
+    // ── Kinderfreibetrag ───────────────────────────────────────────────────────
+    // §32 Abs. 6 EStG: Freibetrag für das sächliche Existenzminimum des Kindes
+    //   + Freibetrag für Betreuung, Erziehung oder Ausbildung (BEA-Freibetrag).
+    // Values are total for BOTH parents; for single/split filing: halved.
+    // The Finanzamt compares tax saving from Freibetrag vs. Kindergeld received
+    // and applies whichever is more favourable for the taxpayer.
+    // Kindergeld 2024: 250 EUR/month per child = 3,000 EUR/year.
+    private static decimal GetKinderfreibetragTotal(int taxYear) => taxYear switch
+    {
+        >= 2025 => 9_600m,   // Steuerfortentwicklungsgesetz 2025 (§32 Abs. 6 EStG)
+        2024    => 9_312m,   // Existenzminimum 6,384 + BEA 2,928 EUR (both parents)
+        2023    => 8_952m,
+        _       => 8_388m
+    };
+
+    private static decimal GetKindergeld(int taxYear) => taxYear >= 2023 ? 3_000m : 2_652m; // EUR/year per child
+
+    // ── Donation cap ──────────────────────────────────────────────────────────
+    // §10b EStG: up to 20% of total income (Gesamtbetrag der Einkünfte).
+    private const decimal DonationCapRatio = 0.20m;
+
+    // ── Voluntary contribution cap ────────────────────────────────────────────
+    // §10 Abs. 3 EStG: Basisversorgung (basic pension provision) cap 2024: 27,566 EUR
+    // VoluntaryCapEUR is now year-dependent — use GetVoluntaryCap(taxYear)
+
+    // ── Behinderten-Pauschbetrag (disability lump-sum allowance) ─────────────
+    // §33b Abs. 3 EStG, amounts doubled from 2021.
+    // Applied per GdB (Grad der Behinderung) bracket.
+    private static readonly (int MinGdB, decimal Amount)[] DisabilityScale =
+    {
+        (95, 2_840m),
+        (90, 2_340m),
+        (85, 2_040m), // Note: GdB goes in steps of 10 typically; 85 handled here
+        (80, 2_040m),
+        (75, 1_740m),
+        (70, 1_740m),
+        (65, 1_440m),
+        (60, 1_440m),
+        (55, 1_140m),
+        (50, 1_140m),
+        (45,   860m),
+        (40,   860m),
+        (35,   620m),
+        (30,   620m),
+        (25,   384m),
+        (20,   384m),
+    };
+    // Special: blind / permanently helpless / wheelchair-bound → 7,400 EUR
+    private const decimal DisabilityBlindAmount = 7_400m;
 
     private static readonly HashSet<string> SelfInsuredCategories =
         new() { "FREELANCE", "BUSINESS", "RENT", "OTHER" };
-    private static readonly HashSet<string> SpecialCategories =
+    private static readonly HashSet<string> InvestmentCategories =
         new() { "DIVIDEND", "INTEREST", "PROPERTY_SALE" };
 
     public string BaseCurrency => "EUR";
@@ -37,26 +134,32 @@ public class GermanyCalculator : ICountryTaxCalculator
 
     public TaxCalculationResult Calculate(TaxProfile profile, Dictionary<string, decimal> exchangeRates)
     {
-        var breakdown = new List<CalculationBreakdownItem>();
+        var breakdown      = new List<CalculationBreakdownItem>();
         var currencyBreakdown = new Dictionary<string, decimal>();
-        var yearFraction = GetResidenceFraction(profile, profile.ResidencePeriods.FirstOrDefault()?.Country ?? "DE");
+        var yearFraction   = GetResidenceFraction(profile, profile.ResidencePeriods.FirstOrDefault()?.Country ?? "DE");
+        var isJoint        = profile.FilingMode == "JOINT_SPOUSE";
 
-        decimal totalIncomeEUR = 0m, taxPaidEUR = 0m;
-        decimal specialBaseEUR = 0m, regularIncomeEUR = 0m, employmentIncomeEUR = 0m;
+        decimal totalIncomeEUR     = 0m;
+        decimal taxPaidEUR         = 0m;
+        decimal investmentBaseEUR  = 0m;
+        decimal regularIncomeEUR   = 0m;
+        decimal employmentIncomeEUR = 0m;
 
+        // ── Aggregate incomes ─────────────────────────────────────────────────
         foreach (var income in profile.Incomes)
         {
-            var pm = GetPeriodMultiplier(income.Period, income.MonthsActive, yearFraction);
+            var pm           = GetPeriodMultiplier(income.Period, income.MonthsActive, yearFraction);
             var annualAmount = income.GrossAmount * pm;
-            var grossEUR = annualAmount * GetRate(income.Currency, exchangeRates);
+            var grossEUR     = annualAmount * GetRate(income.Currency, exchangeRates);
+
             totalIncomeEUR += grossEUR;
-            taxPaidEUR += income.TaxWithheld * pm * GetRate(income.Currency, exchangeRates);
+            taxPaidEUR     += income.TaxWithheld * pm * GetRate(income.Currency, exchangeRates);
 
             var curr = income.Currency ?? "EUR";
             currencyBreakdown[curr] = currencyBreakdown.GetValueOrDefault(curr) + annualAmount;
 
-            if (SpecialCategories.Contains(income.Category))
-                specialBaseEUR += grossEUR;
+            if (InvestmentCategories.Contains(income.Category))
+                investmentBaseEUR += grossEUR;
             else
             {
                 regularIncomeEUR += grossEUR;
@@ -66,89 +169,237 @@ public class GermanyCalculator : ICountryTaxCalculator
 
         breakdown.Add(new CalculationBreakdownItem
         {
-            Section = "income", Label = "Total gross income",
-            Amount = totalIncomeEUR, Currency = "EUR",
-            Note = "Converted from all declared currencies."
+            Section  = "income",
+            Label    = "Gesamteinkünfte / Total gross income",
+            Amount   = totalIncomeEUR,
+            Currency = "EUR",
+            Note     = "Конвертовано з усіх валют / Converted from all declared currencies."
         });
 
-        // Social insurance (self-insured: split contributions 55/45)
+        // ── Social insurance contributions ────────────────────────────────────
+        // Bug fix: was incorrectly reading ContributionsPaidInPL (Poland field).
+        // Now correctly reads ContributionsPaidInDE.
         var hasSelfInsured = profile.IsSelfInsured == "YES" ||
             profile.Incomes.Any(i => SelfInsuredCategories.Contains(i.Category));
-        decimal socialSecurityEUR = 0m, healthInsuranceEUR = 0m;
+
+        decimal socialSecurityEUR  = 0m;
+        decimal healthInsuranceEUR = 0m;
+
         if (hasSelfInsured)
         {
-            var paid = Math.Max(0m, profile.SocialInsurance?.ContributionsPaidInPL ?? 0m);
-            socialSecurityEUR = paid * 0.55m;
+            var paid = Math.Max(0m, profile.SocialInsurance?.ContributionsPaidInDE ?? 0m);
+            socialSecurityEUR  = paid * 0.55m;
             healthInsuranceEUR = paid * 0.45m;
             if (paid > 0)
             {
-                breakdown.Add(new CalculationBreakdownItem { Section = "social", Label = "Social contribution", Amount = socialSecurityEUR, Base = paid, Rate = 0.55m, Currency = "EUR" });
-                breakdown.Add(new CalculationBreakdownItem { Section = "social", Label = "Health contribution", Amount = healthInsuranceEUR, Base = paid, Rate = 0.45m, Currency = "EUR" });
+                breakdown.Add(new CalculationBreakdownItem
+                {
+                    Section  = "social",
+                    Label    = "Sozialversicherungsbeiträge (Rentenversicherung etc.)",
+                    Amount   = socialSecurityEUR,
+                    Base     = paid,
+                    Rate     = 0.55m,
+                    Currency = "EUR",
+                    Note     = "Approx. 55% of total contributions — deductible per §10 Abs. 1 Nr. 2 EStG."
+                });
+                breakdown.Add(new CalculationBreakdownItem
+                {
+                    Section  = "social",
+                    Label    = "Krankenversicherung / Health insurance",
+                    Amount   = healthInsuranceEUR,
+                    Base     = paid,
+                    Rate     = 0.45m,
+                    Currency = "EUR",
+                    Note     = "Approx. 45% of total contributions — deductible per §10 Abs. 1 Nr. 3 EStG."
+                });
             }
         }
 
-        var empAllowance = employmentIncomeEUR > 0m ? EmploymentAllowance : 0m;
-        var preDeductionTaxable = Math.Max(0m, regularIncomeEUR - socialSecurityEUR - healthInsuranceEUR - empAllowance);
-        var deductions = CalculateDeductions(profile, preDeductionTaxable);
-        var appliedDeduction = Math.Min(preDeductionTaxable, deductions.Total);
-        var taxableRegularEUR = Math.Max(0m, preDeductionTaxable - appliedDeduction);
+        // ── Sparer-Pauschbetrag (§20 Abs. 9 EStG) ────────────────────────────
+        var sparerPauschbetrag = GetSparerPauschbetrag(profile.TaxYear, isJoint);
+        var taxableInvestment  = Math.Max(0m, investmentBaseEUR - sparerPauschbetrag);
+
+        if (investmentBaseEUR > 0)
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "deduction",
+                Label    = $"Sparer-Pauschbetrag (§20 Abs. 9 EStG) — {(isJoint ? "gemeinsam" : "einzeln")}",
+                Base     = investmentBaseEUR,
+                Amount   = Math.Min(investmentBaseEUR, sparerPauschbetrag),
+                Currency = "EUR",
+                Note     = $"Freistellung {sparerPauschbetrag:F0} EUR/Jahr für Kapitalerträge."
+            });
+
+        // ── Kinderfreibetrag (§32 Abs. 6 EStG) ──────────────────────────────
+        // Applied only if tax saving > Kindergeld already received.
+        var childCount          = profile.Deductions.Children.Count(c => IsEligibleChild(c, profile.TaxYear));
+        var kinderfreibetragTotal = GetKinderfreibetragTotal(profile.TaxYear);
+        var kindergeldPerChild  = GetKindergeld(profile.TaxYear);
+
+        // Per taxpayer (filing individually or joint)
+        // Joint: full amount; Single: half (the other half goes to the other parent)
+        var kinderfreibetragPerChild = isJoint ? kinderfreibetragTotal : kinderfreibetragTotal / 2m;
+        var totalKinderfreibetrag    = childCount * kinderfreibetragPerChild;
+
+        decimal kinderfreibetragApplied = 0m;
+        if (childCount > 0 && totalKinderfreibetrag > 0)
+        {
+            // Estimate tax saving from Kinderfreibetrag vs Kindergeld
+            var taxWithout    = ProgressiveTax(regularIncomeEUR, profile.TaxYear);
+            var taxWith       = ProgressiveTax(Math.Max(0m, regularIncomeEUR - totalKinderfreibetrag), profile.TaxYear);
+            var taxSaving     = taxWithout - taxWith;
+            var kindergeldReceived = childCount * kindergeldPerChild * (isJoint ? 1m : 0.5m);
+
+            if (taxSaving > kindergeldReceived)
+            {
+                // Freibetrag is more favourable; apply to taxable income
+                kinderfreibetragApplied = totalKinderfreibetrag;
+                breakdown.Add(new CalculationBreakdownItem
+                {
+                    Section  = "deduction",
+                    Label    = $"Kinderfreibetrag (§32 Abs. 6 EStG) — {childCount} Kind(er)",
+                    Base     = regularIncomeEUR,
+                    Amount   = kinderfreibetragApplied,
+                    Currency = "EUR",
+                    Note     = $"Steuerersparnis {taxSaving:F2} EUR > Kindergeld {kindergeldReceived:F2} EUR → " +
+                               $"Freibetrag günstiger. Kindergeld wird im Steuerbescheid angerechnet (hinzugerechnet)."
+                });
+            }
+            else
+            {
+                breakdown.Add(new CalculationBreakdownItem
+                {
+                    Section  = "deduction",
+                    Label    = $"Kinderfreibetrag — Kindergeld günstiger ({childCount} Kind(er))",
+                    Base     = totalKinderfreibetrag,
+                    Amount   = 0m,
+                    Currency = "EUR",
+                    Note     = $"Kindergeld {kindergeldReceived:F2} EUR ≥ Steuerersparnis {taxSaving:F2} EUR → " +
+                               "Kindergeld wird beibehalten; kein Freibetrag."
+                });
+            }
+        }
+
+        // ── Allowances and deductions ─────────────────────────────────────────
+        var empAllowance        = employmentIncomeEUR > 0m ? GetEmploymentAllowance(profile.TaxYear) : 0m;
+        var preDeductionTaxable = Math.Max(0m, regularIncomeEUR - socialSecurityEUR - healthInsuranceEUR
+                                               - empAllowance - kinderfreibetragApplied);
+        var deductions          = CalculateDeductions(profile, preDeductionTaxable);
+        var appliedDeduction    = Math.Min(preDeductionTaxable, deductions.Total);
+        var taxableRegularEUR   = Math.Max(0m, preDeductionTaxable - appliedDeduction);
 
         breakdown.Add(new CalculationBreakdownItem
         {
-            Section = "deduction", Label = "Employment allowance / deductions",
-            Amount = appliedDeduction, Base = preDeductionTaxable, Currency = "EUR"
+            Section  = "deduction",
+            Label    = "Arbeitnehmer-Pauschbetrag / Werbungskosten / Sonderausgaben",
+            Amount   = appliedDeduction,
+            Base     = preDeductionTaxable,
+            Currency = "EUR",
+            Note     = $"Arbeitnehmer-Pauschbetrag {empAllowance:F0} EUR + Sonderausgaben."
         });
 
+        // ── Income tax (EStG §32a) ────────────────────────────────────────────
         var regularTaxEUR = ProgressiveTax(taxableRegularEUR, profile.TaxYear);
-        var soliEUR = regularTaxEUR > SoliThreshold ? (regularTaxEUR - SoliThreshold) * SolidaritySurcharge : 0m;
-        var investmentTaxEUR = specialBaseEUR * InvestmentTaxRate;
 
-        breakdown.Add(new CalculationBreakdownItem { Section = "tax", Label = "Progressive income tax", Amount = regularTaxEUR, Base = taxableRegularEUR, Currency = "EUR" });
-        if (soliEUR > 0)
-            breakdown.Add(new CalculationBreakdownItem { Section = "tax", Label = "Solidarity surcharge", Amount = soliEUR, Base = regularTaxEUR, Rate = SolidaritySurcharge, Currency = "EUR" });
-        if (investmentTaxEUR > 0)
-            breakdown.Add(new CalculationBreakdownItem { Section = "tax", Label = "Investment income tax (Abgeltungssteuer)", Amount = investmentTaxEUR, Base = specialBaseEUR, Rate = InvestmentTaxRate, Currency = "EUR" });
-
-        var estimatedTaxEUR = regularTaxEUR + soliEUR + investmentTaxEUR;
-        var remaining = estimatedTaxEUR - taxPaidEUR;
-        var overpayment = remaining < 0m ? Math.Abs(remaining) : 0m;
-        var remainingTaxEUR = Math.Max(0m, remaining);
-
-        breakdown.Add(new CalculationBreakdownItem { Section = "payment", Label = "Tax already paid / withheld", Amount = taxPaidEUR, Currency = "EUR" });
         breakdown.Add(new CalculationBreakdownItem
         {
-            Section = "summary", Label = "Final tax due", Amount = remainingTaxEUR, Currency = "EUR",
-            Note = overpayment > 0m ? $"Overpayment: {overpayment:F2} EUR" : null
+            Section  = "tax",
+            Label    = "Einkommensteuer (EStG §32a)",
+            Amount   = regularTaxEUR,
+            Base     = taxableRegularEUR,
+            Currency = "EUR"
+        });
+
+        // ── Solidarity surcharge ──────────────────────────────────────────────
+        var soliThreshold = GetSoliThreshold(profile.TaxYear);
+        var soliEUR = regularTaxEUR > soliThreshold
+            ? (regularTaxEUR - soliThreshold) * SoliRate
+            : 0m;
+
+        if (soliEUR > 0)
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "tax",
+                Label    = "Solidaritätszuschlag (5.5% ab 18 130 EUR ESt)",
+                Amount   = soliEUR,
+                Base     = regularTaxEUR,
+                Rate     = SoliRate,
+                Currency = "EUR"
+            });
+
+        // ── Abgeltungssteuer on investment income ─────────────────────────────
+        var investmentTaxEUR = taxableInvestment * InvestmentTaxRate;
+
+        if (investmentTaxEUR > 0)
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "tax",
+                Label    = "Abgeltungssteuer (§32d EStG — 25% + Soli 5.5%)",
+                Amount   = investmentTaxEUR,
+                Base     = taxableInvestment,
+                Rate     = InvestmentTaxRate,
+                Currency = "EUR",
+                Note     = "Капітальний дохід після Sparer-Pauschbetrag. Зазвичай утримується брокером/банком."
+            });
+
+        // ── Final tax ─────────────────────────────────────────────────────────
+        var estimatedTaxEUR = regularTaxEUR + soliEUR + investmentTaxEUR;
+        var remaining       = estimatedTaxEUR - taxPaidEUR;
+        var overpayment     = remaining < 0m ? Math.Abs(remaining) : 0m;
+        var remainingTaxEUR = Math.Max(0m, remaining);
+
+        breakdown.Add(new CalculationBreakdownItem
+        {
+            Section  = "payment",
+            Label    = "Bereits gezahlte / einbehaltene Steuer / Tax already paid",
+            Amount   = taxPaidEUR,
+            Currency = "EUR"
+        });
+        breakdown.Add(new CalculationBreakdownItem
+        {
+            Section  = "summary",
+            Label    = "Verbleibende Steuerzahlung / Final tax due",
+            Amount   = remainingTaxEUR,
+            Currency = "EUR",
+            Note     = overpayment > 0m ? $"Erstattung: {overpayment:F2} EUR" : null
         });
 
         return new TaxCalculationResult
         {
-            CountryCode = "DE",
-            Currency = "EUR",
-            TotalIncomeBGN = totalIncomeEUR,
-            SocialSecurityBGN = socialSecurityEUR,
-            HealthInsuranceBGN = healthInsuranceEUR,
-            TotalTaxableIncomeBGN = taxableRegularEUR + specialBaseEUR,
-            EstimatedTaxBGN = estimatedTaxEUR,
-            TaxPaidBGN = taxPaidEUR,
-            RemainingTaxBGN = remainingTaxEUR,
-            Overpayment = overpayment,
-            CurrencyBreakdown = currencyBreakdown,
-            Deductions = new DeductionsBreakdown
+            CountryCode           = "DE",
+            Currency              = "EUR",
+            TotalIncomeBGN        = totalIncomeEUR,
+            SocialSecurityBGN     = socialSecurityEUR,
+            HealthInsuranceBGN    = healthInsuranceEUR,
+            TotalTaxableIncomeBGN = taxableRegularEUR + taxableInvestment,
+            EstimatedTaxBGN       = estimatedTaxEUR,
+            TaxPaidBGN            = taxPaidEUR,
+            RemainingTaxBGN       = remainingTaxEUR,
+            Overpayment           = overpayment,
+            CurrencyBreakdown     = currencyBreakdown,
+            Deductions            = new DeductionsBreakdown
             {
-                Children = 0m, Disability = deductions.Disability, Mortgage = 0m,
-                Education = 0m, Voluntary = deductions.Voluntary,
-                Donations = deductions.Donations, Renovation = 0m, Total = appliedDeduction
+                Children   = kinderfreibetragApplied,
+                Disability = deductions.Disability,
+                Mortgage   = 0m,
+                Education  = 0m,
+                Voluntary  = deductions.Voluntary,
+                Donations  = deductions.Donations,
+                Renovation = 0m,
+                Total      = appliedDeduction + kinderfreibetragApplied
             },
-            DividendTax = investmentTaxEUR,
-            RentTax = 0m, InterestTax = 0m, PropertySaleTax = 0m, EarlyFilingDiscount = 0m,
-            FinalTaxDue = remainingTaxEUR,
+            DividendTax         = investmentTaxEUR,
+            RentTax             = 0m,
+            InterestTax         = 0m,
+            PropertySaleTax     = 0m,
+            EarlyFilingDiscount = 0m,
+            FinalTaxDue         = remainingTaxEUR,
             CalculationConfidence = new CalculationConfidenceResult { Level = "HIGH" },
-            Breakdown = breakdown
+            Breakdown           = breakdown
         };
     }
 
-    // EStG §32a polynomial formula — year-specific bracket thresholds, coefficients from §32a Abs. 1.
+    // ── EStG §32a polynomial formula ─────────────────────────────────────────
     private static decimal ProgressiveTax(decimal baseAmount, int taxYear)
     {
         var b = Math.Max(0m, baseAmount);
@@ -158,49 +409,77 @@ public class GermanyCalculator : ICountryTaxCalculator
 
         if (b <= b2)
         {
-            var y = (b - b1) / 10000m;
-            return (coefA * y + 1400m) * y;
+            var y = (b - b1) / 10_000m;
+            return (coefA * y + 1_400m) * y;
         }
 
-        var yB2 = (b2 - b1) / 10000m;
-        var taxAtB2 = (coefA * yB2 + 1400m) * yB2;
+        var yB2    = (b2 - b1) / 10_000m;
+        var taxB2  = (coefA * yB2 + 1_400m) * yB2;
 
         if (b <= b3)
         {
-            var z = (b - b2) / 10000m;
-            return (coefB * z + 2397m) * z + taxAtB2;
+            var z = (b - b2) / 10_000m;
+            return (coefB * z + 2_397m) * z + taxB2;
         }
 
-        var zB3 = (b3 - b2) / 10000m;
-        var taxAtB3 = (coefB * zB3 + 2397m) * zB3 + taxAtB2;
-        var c3 = 0.42m * b3 - taxAtB3;
+        var zB3   = (b3 - b2) / 10_000m;
+        var taxB3 = (coefB * zB3 + 2_397m) * zB3 + taxB2;
+        var c3    = 0.42m * b3 - taxB3;
 
-        if (b <= ZoneThreeEnd)
+        var zone4 = GetZone4Start(taxYear);  // year-dependent (§32a Abs. 1 Nr. 5 EStG)
+        if (b <= zone4)
             return 0.42m * b - c3;
 
-        var taxAtB4 = 0.42m * ZoneThreeEnd - c3;
-        var c4 = 0.45m * ZoneThreeEnd - taxAtB4;
+        var taxZone4Start = 0.42m * zone4 - c3;
+        var c4 = 0.45m * zone4 - taxZone4Start;
         return 0.45m * b - c4;
     }
 
+    // ── Deduction calculation ─────────────────────────────────────────────────
     private static (decimal Disability, decimal Voluntary, decimal Donations, decimal Total)
         CalculateDeductions(TaxProfile profile, decimal taxableIncome)
     {
+        // §33b Abs. 3 EStG — Behinderten-Pauschbetrag by GdB bracket
+        var disability = 0m;
+        if (profile.Deductions.HasDisability)
+        {
+            var gdb = profile.Deductions.DisabilityPercentage ?? 0;
+            foreach (var (minGdB, amount) in DisabilityScale)
+            {
+                if (gdb >= minGdB) { disability = amount; break; }
+            }
+        }
+
+        // §10 Abs. 3 EStG — Basisversorgung / Vorsorgeaufwendungen (year-dependent cap)
+        var voluntary = Math.Min(
+            Math.Max(0m, profile.Deductions.VoluntaryContributions.Pension) +
+            Math.Max(0m, profile.Deductions.VoluntaryContributions.Health),
+            GetVoluntaryCap(profile.TaxYear));
+
+        // §10b EStG — Spenden (capped at 20% of income)
         var donations = Math.Min(
             profile.Deductions.Donations.Sum(d => Math.Max(0m, d.Amount)),
             Math.Max(0m, taxableIncome) * DonationCapRatio);
 
-        var voluntary = Math.Min(
-            Math.Max(0m, profile.Deductions.VoluntaryContributions.Pension) +
-            Math.Max(0m, profile.Deductions.VoluntaryContributions.Health),
-            VoluntaryCapEUR);
-
-        var disability = 0m;
-        if (profile.Deductions.HasDisability && (profile.Deductions.DisabilityPercentage ?? 0) >= 50)
-            disability = DisabilityDeduction;
-
-        var total = donations + voluntary + disability;
+        var total = disability + voluntary + donations;
         return (disability, voluntary, donations, total);
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static bool IsEligibleChild(ChildInfo child, int taxYear)
+    {
+        if (string.IsNullOrEmpty(child.BirthDate)) return false;
+        if (!DateOnly.TryParse(child.BirthDate, out var birth)) return false;
+        var end = new DateOnly(taxYear, 12, 31);
+        var age = end.Year - birth.Year;
+        if (birth.AddYears(age) > end) age--;
+        // §32 EStG: child qualifies up to age 18 unconditionally;
+        // up to 25 if in education/training (§32 Abs. 4 Nr. 2 EStG)
+        if (age < 18) return true;
+        if (age <= 25 && child.IsStudying == true) return true;
+        if (child.IsDisabled == true) return true;
+        return false;
     }
 
     private static decimal GetRate(string? currency, Dictionary<string, decimal> rates) =>

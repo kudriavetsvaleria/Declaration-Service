@@ -29,6 +29,19 @@ public class TaxProfile
     // Spain
     public string? AutonomousCommunity { get; set; }
 
+    // Poland-specific flags
+    public bool? PlIsEntrepreneur { get; set; }  // Affects IKZE deduction cap (1.5× for entrepreneurs)
+
+    // Self-employment (BG / PL / DE / FR / ES)
+    // JDG=Poland, SVOBODNA_PRAKTIKA/ET_BG=Bulgaria, FREIBERUFLER/GEWERBETREIBENDER=Germany,
+    // MICRO_ENTREPRENEUR=France, AUTONOMO=Spain
+    public string? SelfEmployedStatus { get; set; }
+    public decimal? SelfEmployedRevenue { get; set; }    // Annual gross revenue in local currency
+    public decimal? SelfEmployedExpenses { get; set; }   // Declared annual expenses (0 = use standard %)
+    public bool SelfEmployedUseStandardExpenses { get; set; } = true;
+    public string? SelfEmployedActivityType { get; set; } // COMMERCIAL | SERVICES | LIBERAL
+    public string? SelfEmployedCurrency { get; set; }
+
     // Ukraine FOP (individual entrepreneur)
     public string? EntrepreneurStatus { get; set; }   // NONE | FOP
     public string? FopGroup { get; set; }              // 1 | 2 | 3 | GENERAL
@@ -74,6 +87,9 @@ public class SocialInsuranceInfo
     public bool IsVoluntary { get; set; }
     public decimal? ContributionsPaidInBG { get; set; }
     public decimal? ContributionsPaidInPL { get; set; }
+    public decimal? ContributionsPaidInDE { get; set; }
+    public decimal? ContributionsPaidInFR { get; set; }
+    public decimal? ContributionsPaidInES { get; set; }
     public decimal? ContributionsPaidInUkraine { get; set; }
 }
 
@@ -90,7 +106,17 @@ public class IncomeItem
     public int? MonthsActive { get; set; }
     public decimal TaxWithheld { get; set; }
     public bool HasProofOfTax { get; set; }
+    public bool? PitPaid { get; set; }     // ПДФО / income tax withheld by employer (UA, BG)
+    public bool? EsvPaid { get; set; }     // ЄСВ / social contributions withheld by employer (UA)
     public bool? IsFinalTax { get; set; }
+
+    // For PROPERTY_SALE: determines BG/UA tax exemption rules
+    public string? PropertySaleType { get; set; }  // RESIDENTIAL_PRIMARY | RESIDENTIAL_OTHER | COMMERCIAL | LAND | OTHER
+    public int? PropertyHoldingYears { get; set; } // years owned at time of sale
+    public decimal? PropertyPurchasePrice { get; set; } // acquisition cost (same currency as GrossAmount)
+
+    // For INTEREST: determines taxation regime in BG (bank deposits vs other)
+    public string? InterestType { get; set; }  // BANK_DEPOSIT | OTHER
 }
 
 public class TaxDeductions
@@ -207,6 +233,9 @@ public class UkraineAssetsInfo
 
 public class SoldAssetDetail
 {
+    public string? Type { get; set; }       // RESIDENTIAL_PRIMARY | RESIDENTIAL_OTHER | COMMERCIAL | LAND | OTHER
     public decimal SaleAmount { get; set; }
+    public decimal? PurchasePrice { get; set; }   // acquisition cost in UAH (for gain calculation)
+    public int? HoldingYears { get; set; }         // years owned at time of sale
     public decimal TaxPaidInUkraine { get; set; }
 }

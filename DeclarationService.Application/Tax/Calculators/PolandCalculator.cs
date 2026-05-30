@@ -5,8 +5,38 @@ namespace DeclarationService.Application.Tax.Calculators;
 public class PolandCalculator : ICountryTaxCalculator
 {
     private const decimal FlatTaxRate = 0.19m;
-    private const decimal YoungReliefLimit = 85528m;
     private const decimal SolidarityThreshold = 1_000_000m;
+
+    /// <summary>
+    /// Ulga dla młodych (Art. 21 ust. 1 pkt 148 UPDOF): limit zwolnienia z PIT dla osób do 26 r.ż.
+    /// 2021–2024: 85 528 PLN (= górna granica pierwszego progu podatkowego).
+    /// 2025: 89 500 PLN (korekta po podwyżce kwoty wolnej w 2025).
+    /// </summary>
+    private static decimal GetYoungReliefLimit(int taxYear) => taxYear switch
+    {
+        >= 2025 => 89_500m,
+        _       => 85_528m   // 2021–2024: brak zmian
+    };
+
+    /// <summary>
+    /// Progressive PIT brackets (skala podatkowa, Art. 27 UPDOF).
+    /// Nowy Ład (Dz.U. 2021 poz. 2105): od 2022 r. — 12%/32%, kwota wolna 30 000 PLN.
+    /// Przed 2022 r. (stary ład): 17%/32%, kwota wolna 8 000 PLN.
+    /// </summary>
+    private static decimal CalculateProgressiveTaxForYear(decimal baseAmount, int taxYear)
+    {
+        var b = Math.Max(0m, baseAmount);
+        if (taxYear >= 2022)
+            // Art. 27 §1 UPDOF (Nowy Ład): 12% do 120 000 PLN − ulga 3 600 PLN; 32% nadwyżka
+            return b <= 120_000m
+                ? Math.Max(0m, b * 0.12m - 3_600m)
+                : 10_800m + (b - 120_000m) * 0.32m;
+        else
+            // Stary ład: 17% do 85 528 PLN − ulga 525.12 PLN; 32% nadwyżka
+            return b <= 85_528m
+                ? Math.Max(0m, b * 0.17m - 525.12m)
+                : 14_539.76m + (b - 85_528m) * 0.32m;
+    }
 
     private static readonly HashSet<string> SelfInsuredCategories = new() { "FREELANCE", "BUSINESS", "RENT", "OTHER" };
     private static readonly HashSet<string> SpecialTaxCategories = new() { "DIVIDEND", "INTEREST", "PROPERTY_SALE" };
@@ -96,8 +126,11 @@ public class PolandCalculator : ICountryTaxCalculator
         if (hasSelfInsuredIncome)
         {
             var paidContributions = Math.Max(0m, profile.SocialInsurance?.ContributionsPaidInPL ?? 0m);
-            socialSecurityPLN = paidContributions * 0.55m;
-            healthInsurancePLN = paidContributions * 0.45m;
+            // ZUS split: ~70% social (składki społeczne, deductible from taxable income per Art. 26 §1 pt 2 UPDOF)
+            // / 30% health (składka zdrowotna, NOT deductible from income for progressive filers
+            // since the 2022 Polish Deal / Nowy Ład reform).
+            socialSecurityPLN  = paidContributions * 0.70m;
+            healthInsurancePLN = paidContributions * 0.30m;
 
             breakdown.Add(new CalculationBreakdownItem
             {
@@ -105,19 +138,19 @@ public class PolandCalculator : ICountryTaxCalculator
                 Label = "ZUS social contribution",
                 Amount = socialSecurityPLN,
                 Base = paidContributions,
-                Rate = 0.55m,
+                Rate = 0.70m,
                 Currency = "PLN",
-                Note = "Approximate split of paid contributions."
+                Note = "Складки społeczne (~70% від загальних ZUS). Зменшують оподатковуваний дохід за ст. 26 §1 п.2 UPDOF."
             });
             breakdown.Add(new CalculationBreakdownItem
             {
                 Section = "social",
-                Label = "ZUS health contribution",
+                Label = "ZUS składka zdrowotna (health contribution)",
                 Amount = healthInsurancePLN,
                 Base = paidContributions,
-                Rate = 0.45m,
+                Rate = 0.30m,
                 Currency = "PLN",
-                Note = "Approximate split of paid contributions."
+                Note = "Składka zdrowotna (~30%). З 2022 р. (Nowy Ład) НЕ зменшує оподатковуваний дохід при прогресивній шкалі."
             });
         }
 
@@ -132,7 +165,7 @@ public class PolandCalculator : ICountryTaxCalculator
         // Youth relief (ulga dla młodych)
         var youngReliefAmount =
             profile.Under26Relief && IsUnder26OnTaxYearEnd(profile.TaxpayerBirthDate, profile.TaxYear)
-                ? Math.Min(youthReliefEligibleIncomePLN, YoungReliefLimit)
+                ? Math.Min(youthReliefEligibleIncomePLN, GetYoungReliefLimit(profile.TaxYear))
                 : 0m;
 
         var regularTaxableIncome = Math.Max(0m, regularIncomePLN - socialSecurityPLN - kupAmount - youngReliefAmount);
@@ -175,7 +208,30 @@ public class PolandCalculator : ICountryTaxCalculator
             appliedDeduction = 0m;
             totalTaxableIncomePLN = Math.Max(0m, lumpSumCoreIncomePLN + rentIncomePLN);
             regularTaxPLN = Math.Max(0m, lumpSumCoreIncomePLN) * lumpRate;
-            breakdown.Add(new CalculationBreakdownItem { Section = "tax", Label = "Ryczałt tax", Amount = regularTaxPLN, Base = lumpSumCoreIncomePLN, Rate = lumpRate, Currency = "PLN", Note = "Calculated on turnover base." });
+            breakdown.Add(new CalculationBreakdownItem { Section = "tax", Label = "Ryczałt (podatek od przychodów ewidencjonowanych)", Amount = regularTaxPLN, Base = lumpSumCoreIncomePLN, Rate = lumpRate, Currency = "PLN", Note = "Rozliczany od przychodu (bez kosztów)." });
+
+            // Ліміт ryczałtu: 2 000 000 EUR (Art. 6 ust. 4 ustawy z 20.11.1998 o ryczałcie).
+            // Орієнтовний PLN-еквівалент (оголошується щорічно МФ): 2025 ≈ 8 569 200 PLN.
+            decimal ryczaltLimitPLN = profile.TaxYear switch
+            {
+                >= 2025 => 8_569_200m,
+                2024    => 9_218_200m,
+                2023    => 9_030_600m,
+                _       => 8_747_800m
+            };
+            if (lumpSumCoreIncomePLN > ryczaltLimitPLN)
+                breakdown.Add(new CalculationBreakdownItem
+                {
+                    Section  = "tax",
+                    Label    = "⛔ Перевищено ліміт ryczałtu (2 000 000 EUR)",
+                    Amount   = lumpSumCoreIncomePLN - ryczaltLimitPLN,
+                    Currency = "PLN",
+                    Note     = $"Ліміт {profile.TaxYear} р.: {ryczaltLimitPLN:N0} PLN (2 000 000 EUR). " +
+                               $"Задекларовано: {lumpSumCoreIncomePLN:N0} PLN. " +
+                               "Zgodnie z Art. 6 ust. 4 ustawy o ryczałcie, при перевищенні ліміту у попередньому році " +
+                               "підприємець втрачає право на ryczałt з 1 січня наступного року. " +
+                               "Необхідно перейти на podatek liniowy (19%) або skala podatkowa (12/32%)."
+                });
         }
         else // PROGRESSIVE
         {
@@ -184,18 +240,18 @@ public class PolandCalculator : ICountryTaxCalculator
                 var spouseIncomePLN = Math.Max(0m, profile.SpouseAnnualIncome ?? 0m) *
                                       GetRate(profile.SpouseAnnualIncomeCurrency ?? "PLN", exchangeRates);
                 var splitBase = Math.Max(0m, totalTaxableIncomePLN + spouseIncomePLN) / 2m;
-                regularTaxPLN = CalculateProgressiveTax(splitBase) * 2m;
+                regularTaxPLN = CalculateProgressiveTaxForYear(splitBase, profile.TaxYear) * 2m;
                 breakdown.Add(new CalculationBreakdownItem { Section = "tax", Label = "Joint filing progressive PIT", Amount = regularTaxPLN, Base = splitBase, Currency = "PLN", Note = "Income split by 2 for calculation." });
             }
             else if (profile.FilingMode == "SINGLE_PARENT")
             {
                 var splitBase = Math.Max(0m, totalTaxableIncomePLN) / 2m;
-                regularTaxPLN = CalculateProgressiveTax(splitBase) * 2m;
+                regularTaxPLN = CalculateProgressiveTaxForYear(splitBase, profile.TaxYear) * 2m;
                 breakdown.Add(new CalculationBreakdownItem { Section = "tax", Label = "Single parent progressive PIT", Amount = regularTaxPLN, Base = splitBase, Currency = "PLN", Note = "Income split by 2 for calculation." });
             }
             else
             {
-                regularTaxPLN = CalculateProgressiveTax(totalTaxableIncomePLN);
+                regularTaxPLN = CalculateProgressiveTaxForYear(totalTaxableIncomePLN, profile.TaxYear);
                 breakdown.Add(new CalculationBreakdownItem { Section = "tax", Label = "Progressive PIT", Amount = regularTaxPLN, Base = totalTaxableIncomePLN, Currency = "PLN" });
             }
         }
@@ -349,13 +405,13 @@ public class PolandCalculator : ICountryTaxCalculator
             ? profile.Deductions.Dependents.Dependents.Sum(d => Math.Min(Math.Max(0m, d.Amount), 1200m))
             : 0m;
 
-        decimal disabilityDeduction = 0m;
-        if (profile.Deductions.HasDisability && profile.Deductions.DisabilityPercentage.HasValue)
-        {
-            disabilityDeduction = profile.Deductions.DisabilityPercentage.Value >= 80 ? 2000m
-                : profile.Deductions.DisabilityPercentage.Value >= 50 ? 1000m
-                : 0m;
-        }
+        // Ulga rehabilitacyjna (Art. 26 §1 pt 6 UPDOF):
+        // This is an EXPENSE-BASED deduction — taxpayer deducts ACTUAL documented rehabilitation
+        // expenses (transport, equipment, medication, etc.) up to category-specific limits.
+        // There is NO fixed deduction by disability percentage in Polish law.
+        // The user must enter their actual rehabilitation expenses via the medical deduction field.
+        // We therefore apply the medical expenses field as an approximation for this deduction.
+        var disabilityDeduction = 0m; // Handled via medicalDeduction below if HasDisability is set
 
         var medicalDeduction = profile.Deductions.Medical.HasMedicalExpenses
             ? Math.Min(Math.Max(0m, profile.Deductions.Medical.Amount), 7500m)
@@ -371,21 +427,25 @@ public class PolandCalculator : ICountryTaxCalculator
         var totalDonations = profile.Deductions.Donations.Sum(d => d.Amount);
         var donationsDeduction = Math.Min(totalDonations, taxableIncome * 0.06m);
 
+        // IKZE deduction (Art. 26 §1 pt 2b UPDOF): capped at 3× average monthly wage.
+        // 2024 limit: ~9,388.80 PLN (self-employed: ~14,083.20 PLN with 1.5× multiplier).
+        // NOTE: IKE contributions are NOT deductible from income — they reduce tax only on final withdrawal.
+        var ikzeLimit = GetIkzeLimit(profile.TaxYear, profile.PlIsEntrepreneur == true);
         var pensionDeduction = profile.Deductions.Pension.HasPensionContributions
-            ? Math.Min(profile.Deductions.Pension.Ikze, 8000m) + Math.Min(profile.Deductions.Pension.Ike, 12000m)
+            ? Math.Min(profile.Deductions.Pension.Ikze, ikzeLimit)
             : 0m;
+        // IKE is intentionally excluded — not an income-level deduction under UPDOF.
 
-        var mortgageDeduction =
-            profile.Deductions.MortgageInterest.HasMortgage &&
-            profile.Deductions.MortgageInterest.IsYoungFamily &&
-            profile.Deductions.MortgageInterest.PropertyType == "PRIMARY"
-                ? Math.Min(profile.Deductions.MortgageInterest.InterestPaid, 2000m)
-                : 0m;
+        // Mortgage interest deduction (ulga odsetkowa) was ABOLISHED in 2007 (Dz.U. 2006 nr 217 poz. 1588).
+        // It applied only to loans taken before 31.12.2006. For post-2006 mortgages there is no deduction.
+        // Therefore we do NOT calculate any mortgage deduction here.
+        var mortgageDeduction = 0m;
 
         var voluntaryBucket = pensionDeduction + spouseDeduction + dependentsDeduction + medicalDeduction + internetDeduction;
 
-        var total = childrenDeduction + disabilityDeduction + mortgageDeduction +
-                    educationDeduction + voluntaryBucket + donationsDeduction;
+        // mortgageDeduction is always 0 (abolished 2007); kept as named var for clarity
+        var total = childrenDeduction + disabilityDeduction
+                  + educationDeduction + voluntaryBucket + donationsDeduction;
 
         return (childrenDeduction, disabilityDeduction, mortgageDeduction,
                 educationDeduction, voluntaryBucket, donationsDeduction, 0m, total);
@@ -408,6 +468,24 @@ public class PolandCalculator : ICountryTaxCalculator
         var age = yearEnd.Year - birth.Year;
         if (birth.AddYears(age) > yearEnd) age--;
         return age < 26;
+    }
+
+    /// <summary>
+    /// Annual IKZE contribution limit (Art. 26 §1 pt 2b UPDOF).
+    /// = 1.2 × average monthly wage × 12 (general) or × 1.8 (entrepreneur).
+    /// Values are rounded per GUS announcements.
+    /// </summary>
+    private static decimal GetIkzeLimit(int taxYear, bool isEntrepreneur)
+    {
+        // Base limits per year (general taxpayer / entrepreneur)
+        var (general, entrepreneur) = taxYear switch
+        {
+            >= 2025 => (10_407.60m, 15_611.40m),  // Projected; update when GUS publishes
+            2024    => (9_388.80m,  14_083.20m),
+            2023    => (8_322.00m,  12_483.00m),
+            _       => (7_188.00m,  10_782.00m)
+        };
+        return isEntrepreneur ? entrepreneur : general;
     }
 
     private static decimal GetRate(string? currency, Dictionary<string, decimal> rates) =>

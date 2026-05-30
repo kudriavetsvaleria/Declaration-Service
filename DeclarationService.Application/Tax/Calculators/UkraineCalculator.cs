@@ -14,27 +14,49 @@ public class UkraineCalculator : ICountryTaxCalculator
     private const decimal PropertyThirdAndMore    = 0.18m;
     private const decimal DonationCapRatio        = 0.04m;
     private const decimal DisabilityDeduction     = 18000m;
-    private const decimal UscMonthly              = 1760m;
+    // Мінімальна зарплата (UAH, станом на 01.01 відповідного року).
+    // Source: Закон України «Про Державний бюджет» відповідного року.
+    private static decimal GetFopMinWage(int taxYear) => taxYear switch
+    {
+        >= 2026 => 8_000m,  // попередня оцінка (уточнити після прийняття держбюджету)
+        2025    => 8_000m,
+        2024    => 7_100m,
+        2023    => 6_700m,
+        2022    => 6_500m,
+        _       => 6_000m
+    };
 
-    // FOP group 1
-    private const decimal Fop1RevenueLimit        = 1336000m;
-    private const decimal Fop1SingleTaxMonthly    = 800m;
-    private const decimal Fop1MilitaryMonthly     = 800m;
+    private static decimal GetUscMonthly(int taxYear) =>
+        Math.Round(GetFopMinWage(taxYear) * 0.22m); // 22% від мін. зарплати
 
-    // FOP group 2
-    private const decimal Fop2RevenueLimit        = 6672000m;
-    private const decimal Fop2SingleTaxMonthly    = 1600m;
-    private const decimal Fop2MilitaryMonthly     = 800m;
+    // FOP group 1: ліміт = 167 × мін. зарплата (ПКУ ст. 291.4 пп.1)
+    private static decimal GetFop1RevenueLimit(int taxYear)    => 167m  * GetFopMinWage(taxYear);
+    private static decimal GetFop1SingleTaxMonthly(int taxYear) => Math.Round(GetFopMinWage(taxYear) * 0.10m);
+    private static decimal GetFop1MilitaryMonthly(int taxYear)  => taxYear >= 2025 ? Math.Round(GetFopMinWage(taxYear) * 0.10m) : 0m;
 
-    // FOP group 3
-    private const decimal Fop3RevenueLimit        = 9336000m;
-    private const decimal Fop3SingleTaxRate       = 0.05m;
-    private const decimal Fop3VatSingleTaxRate    = 0.03m;
-    private const decimal Fop3MilitaryRate        = 0.01m;
+    // FOP group 2: ліміт = 834 × мін. зарплата (ПКУ ст. 291.4 пп.2)
+    private static decimal GetFop2RevenueLimit(int taxYear)    => 834m  * GetFopMinWage(taxYear);
+    private static decimal GetFop2SingleTaxMonthly(int taxYear) => Math.Round(GetFopMinWage(taxYear) * 0.20m);
+    private static decimal GetFop2MilitaryMonthly(int taxYear)  => taxYear >= 2025 ? Math.Round(GetFopMinWage(taxYear) * 0.10m) : 0m;
 
-    // FOP general system
-    private const decimal FopGeneralPitRate       = 0.18m;
-    private const decimal FopGeneralMilitaryRate  = 0.05m;
+    // FOP group 3: ліміт = 1167 × мін. зарплата (ПКУ ст. 291.4 пп.3)
+    private static decimal GetFop3RevenueLimit(int taxYear)    => 1_167m * GetFopMinWage(taxYear);
+    private const decimal Fop3SingleTaxRate    = 0.05m;
+    private const decimal Fop3VatSingleTaxRate = 0.03m;
+    private const decimal Fop3MilitaryRate     = 0.01m;
+
+    // FOP general system (загальна система)
+    private const decimal FopGeneralPitRate = 0.18m;
+    // ВЗ для ФОП на загальній системі: введено Законом № 4015-IX від 10.10.2024.
+    //   До 2024 р.: ФОП загальна система ВЗ НЕ сплачували
+    //   2024 р.:    ВЗ 1.5% (з 01.08.2024; умовно пропорційно або повний рік за вибором)
+    //   2025+ р.:   ВЗ 5%
+    private static decimal GetFopGeneralMilitaryRate(int taxYear) => taxYear switch
+    {
+        >= 2025 => 0.05m,
+        2024    => 0.015m,  // Введено з 01.08.2024; для річного розрахунку застосовуємо 1.5%
+        _       => 0m
+    };
 
     private static readonly HashSet<string> StandardCategories =
         new() { "EMPLOYMENT", "FREELANCE", "BUSINESS", "RENT", "ROYALTY", "PENSION", "OTHER" };
@@ -121,73 +143,137 @@ public class UkraineCalculator : ICountryTaxCalculator
             decimal fopTaxUAH = 0m, fopMilitaryUAH = 0m;
             string fopNote;
 
-            var uscMinimum = profile.TaxYear >= 2025 ? UscMonthly * 12m : 0m;
+            // ЄСВ мінімум: 22% від мінімальної зарплати на 01.01 відповідного року.
+            // Обов'язковий для ФОП починаючи з 2024 р. (після скасування воєнного звільнення).
+            var uscMonthlyForYear = GetUscMonthly(profile.TaxYear);
+            var uscMinimum = profile.TaxYear >= 2024 ? uscMonthlyForYear * 12m : 0m;
             var fopUscUAH = profile.FopUscActual.HasValue && profile.FopUscActual.Value >= 0m
                 ? profile.FopUscActual.Value
                 : uscMinimum;
 
             if (fopGroup == "1" || fopGroup == "2")
             {
-                var singleTaxMonthly = fopGroup == "1" ? Fop1SingleTaxMonthly : Fop2SingleTaxMonthly;
-                var militaryMonthly  = fopGroup == "1" ? Fop1MilitaryMonthly  : Fop2MilitaryMonthly;
-                var revenueLimit     = fopGroup == "1" ? Fop1RevenueLimit      : Fop2RevenueLimit;
+                var singleTaxMonthly = fopGroup == "1"
+                    ? GetFop1SingleTaxMonthly(profile.TaxYear)
+                    : GetFop2SingleTaxMonthly(profile.TaxYear);
+                var militaryMonthly = fopGroup == "1"
+                    ? GetFop1MilitaryMonthly(profile.TaxYear)
+                    : GetFop2MilitaryMonthly(profile.TaxYear);
+                var revenueLimit = fopGroup == "1"
+                    ? GetFop1RevenueLimit(profile.TaxYear)
+                    : GetFop2RevenueLimit(profile.TaxYear);
+                var minWage = GetFopMinWage(profile.TaxYear);
 
                 fopTaxUAH     = singleTaxMonthly * 12m;
                 fopMilitaryUAH = militaryMonthly * 12m;
-                fopNote = $"Fixed monthly taxation for FOP group {fopGroup}. Revenue limit: {revenueLimit:N0} UAH.";
+
+                fopNote = $"Фіксоване оподаткування ФОП {fopGroup} групи ({profile.TaxYear} р., мін. зарплата {minWage:N0} UAH). " +
+                          $"Ліміт доходу: {revenueLimit:N0} UAH.";
 
                 breakdown.Add(new CalculationBreakdownItem
                 {
-                    Section = "fop", Label = $"FOP group {fopGroup} single tax",
+                    Section = "fop", Label = $"ФОП {fopGroup} група — єдиний податок",
                     Amount = fopTaxUAH, Base = fopRevenueUAH, Currency = "UAH",
-                    Note = $"Fixed monthly tax of {singleTaxMonthly:F2} UAH × 12 months."
+                    Note = $"Фіксований місячний платіж {singleTaxMonthly:F2} UAH × 12 місяців."
                 });
-                breakdown.Add(new CalculationBreakdownItem
-                {
-                    Section = "fop", Label = $"FOP group {fopGroup} military levy",
-                    Amount = fopMilitaryUAH, Base = fopRevenueUAH, Currency = "UAH",
-                    Note = $"Fixed monthly levy of {militaryMonthly:F2} UAH × 12 months."
-                });
-                if (fopRevenueUAH > revenueLimit)
+                if (fopMilitaryUAH > 0)
                     breakdown.Add(new CalculationBreakdownItem
                     {
-                        Section = "fop", Label = "Revenue limit exceeded",
-                        Amount = fopRevenueUAH - revenueLimit, Currency = "UAH",
-                        Note = $"Declared revenue exceeds the group {fopGroup} annual limit."
+                        Section = "fop", Label = $"ФОП {fopGroup} група — військовий збір (з 01.01.2025)",
+                        Amount = fopMilitaryUAH, Base = fopRevenueUAH, Currency = "UAH",
+                        Note = $"Закон № 4015-IX від 10.10.2024. 10% від мін. зарплати × 12 = {fopMilitaryUAH:N0} UAH."
                     });
+                else
+                    breakdown.Add(new CalculationBreakdownItem
+                    {
+                        Section = "fop", Label = "Військовий збір ФОП — не нараховується",
+                        Amount = 0m, Currency = "UAH",
+                        Note = $"ФОП 1 і 2 груп сплачують ВЗ лише з 01.01.2025 (Закон № 4015-IX). Рік {profile.TaxYear} — не підпадає."
+                    });
+                if (fopRevenueUAH > revenueLimit)
+                {
+                    var nextGroup = fopGroup == "1" ? "2" : "3";
+                    breakdown.Add(new CalculationBreakdownItem
+                    {
+                        Section = "fop",
+                        Label   = $"⛔ Перевищено ліміт доходу для групи {fopGroup}",
+                        Amount  = fopRevenueUAH - revenueLimit,
+                        Currency = "UAH",
+                        Note    = $"Ліміт групи {fopGroup}: {revenueLimit:N0} UAH/рік. " +
+                                  $"Задекларовано: {fopRevenueUAH:N0} UAH. " +
+                                  $"Згідно ПКУ ст. 293.8, ФОП зобов'язаний перейти до групи {nextGroup} або на загальну систему " +
+                                  $"з 1-го числа наступного місяця після перевищення. " +
+                                  $"Сума понад ліміт ({fopRevenueUAH - revenueLimit:N0} UAH) оподатковується за ставкою 15%."
+                    });
+                }
             }
             else if (fopGroup == "3")
             {
                 var singleTaxRate = profile.FopVatRegistered ? Fop3VatSingleTaxRate : Fop3SingleTaxRate;
-                fopTaxUAH      = fopRevenueUAH * singleTaxRate;
-                fopMilitaryUAH = fopRevenueUAH * Fop3MilitaryRate;
-                fopNote = $"Group 3 at {singleTaxRate * 100:F0}% single tax{(profile.FopVatRegistered ? " with VAT" : " without VAT")} and 1% military levy.";
+                fopTaxUAH = fopRevenueUAH * singleTaxRate;
+
+                // Військовий збір 1% для ФОП групи 3: введено Законом № 4015-IX з 01.08.2024.
+                // Для 2024 р. — пропорційно: 5 місяців із 12 (серпень–грудень).
+                // Для 2023 р. і раніше — ВЗ не застосовується.
+                decimal fop3MilitaryEffectiveRate;
+                if (profile.TaxYear >= 2025)
+                    fop3MilitaryEffectiveRate = Fop3MilitaryRate;          // 1% повний рік
+                else if (profile.TaxYear == 2024)
+                    fop3MilitaryEffectiveRate = Fop3MilitaryRate * (5m / 12m); // 5/12 (серп–груд)
+                else
+                    fop3MilitaryEffectiveRate = 0m;                        // До 2024 — не діє
+
+                fopMilitaryUAH = fopRevenueUAH * fop3MilitaryEffectiveRate;
+                fopNote = $"Group 3 at {singleTaxRate * 100:F0}% single tax{(profile.FopVatRegistered ? " with VAT" : " without VAT")}" +
+                          (fop3MilitaryEffectiveRate > 0m ? $" and {fop3MilitaryEffectiveRate * 100:F2}% military levy." : " (no military levy before 2024).");
 
                 breakdown.Add(new CalculationBreakdownItem
                 {
-                    Section = "fop", Label = "FOP group 3 single tax",
+                    Section = "fop", Label = "ФОП група 3 — єдиний податок",
                     Amount = fopTaxUAH, Rate = singleTaxRate, Base = fopRevenueUAH, Currency = "UAH"
                 });
-                breakdown.Add(new CalculationBreakdownItem
-                {
-                    Section = "fop", Label = "FOP group 3 military levy",
-                    Amount = fopMilitaryUAH, Rate = Fop3MilitaryRate, Base = fopRevenueUAH, Currency = "UAH"
-                });
-                if (fopRevenueUAH > Fop3RevenueLimit)
+                if (fop3MilitaryEffectiveRate > 0m)
                     breakdown.Add(new CalculationBreakdownItem
                     {
-                        Section = "fop", Label = "Revenue limit exceeded",
-                        Amount = fopRevenueUAH - Fop3RevenueLimit, Currency = "UAH",
-                        Note = "Declared revenue exceeds the group 3 annual limit."
+                        Section = "fop", Label = profile.TaxYear == 2024
+                            ? "ФОП група 3 — військовий збір 1% (пропорційно серп–груд 2024)"
+                            : "ФОП група 3 — військовий збір 1%",
+                        Amount = fopMilitaryUAH, Rate = fop3MilitaryEffectiveRate, Base = fopRevenueUAH, Currency = "UAH",
+                        Note = profile.TaxYear == 2024
+                            ? "Закон № 4015-IX від 10.10.2024: ВЗ введено з 01.08.2024. Пропорція: 5/12 від річного доходу."
+                            : "Закон № 4015-IX від 10.10.2024."
+                    });
+                else
+                    breakdown.Add(new CalculationBreakdownItem
+                    {
+                        Section = "fop", Label = "ФОП група 3 — військовий збір не нараховується",
+                        Amount = 0m, Currency = "UAH",
+                        Note = $"ВЗ 1% введено лише з 01.08.2024 (Закон № 4015-IX). Рік {profile.TaxYear} — не підпадає."
+                    });
+                var fop3Limit = GetFop3RevenueLimit(profile.TaxYear);
+                if (fopRevenueUAH > fop3Limit)
+                    breakdown.Add(new CalculationBreakdownItem
+                    {
+                        Section  = "fop",
+                        Label    = "⛔ Перевищено ліміт доходу для групи 3",
+                        Amount   = fopRevenueUAH - fop3Limit,
+                        Currency = "UAH",
+                        Note     = $"Ліміт групи 3 ({profile.TaxYear} р.): {fop3Limit:N0} UAH/рік " +
+                                   $"(1167 × {GetFopMinWage(profile.TaxYear):N0} UAH мін. зарплати). " +
+                                   $"Задекларовано: {fopRevenueUAH:N0} UAH. " +
+                                   "Згідно ПКУ ст. 293.8, ФОП зобов'язаний перейти на загальну систему " +
+                                   "з 1-го числа наступного місяця після перевищення. " +
+                                   $"Сума понад ліміт ({fopRevenueUAH - fop3Limit:N0} UAH) оподатковується ПДФО 18% + ВЗ 5%."
                     });
             }
             else // GENERAL
             {
                 var fopExpenses = Math.Max(0m, profile.FopAnnualExpenses ?? 0m);
                 var taxableBase = Math.Max(0m, fopRevenueUAH - fopExpenses);
+                var generalMilitaryRate = GetFopGeneralMilitaryRate(profile.TaxYear);
                 fopTaxUAH      = taxableBase * FopGeneralPitRate;
-                fopMilitaryUAH = taxableBase * FopGeneralMilitaryRate;
-                fopNote = "General system: personal income tax on net income plus military levy.";
+                fopMilitaryUAH = taxableBase * generalMilitaryRate;
+                fopNote = $"Загальна система: ПДФО 18% + ВЗ {generalMilitaryRate * 100:F1}% від чистого доходу.";
 
                 breakdown.Add(new CalculationBreakdownItem
                 {
@@ -200,11 +286,24 @@ public class UkraineCalculator : ICountryTaxCalculator
                     Section = "fop", Label = "General system PIT",
                     Amount = fopTaxUAH, Base = taxableBase, Rate = FopGeneralPitRate, Currency = "UAH"
                 });
-                breakdown.Add(new CalculationBreakdownItem
-                {
-                    Section = "fop", Label = "General system military levy",
-                    Amount = fopMilitaryUAH, Base = taxableBase, Rate = FopGeneralMilitaryRate, Currency = "UAH"
-                });
+                if (generalMilitaryRate > 0m)
+                    breakdown.Add(new CalculationBreakdownItem
+                    {
+                        Section = "fop", Label = profile.TaxYear == 2024
+                            ? "Загальна система — військовий збір 1.5% (введено з 01.08.2024)"
+                            : "Загальна система — військовий збір 5%",
+                        Amount = fopMilitaryUAH, Base = taxableBase, Rate = generalMilitaryRate, Currency = "UAH",
+                        Note = profile.TaxYear == 2024
+                            ? "Закон № 4015-IX від 10.10.2024. До 2025 р. — 1.5%; з 2025 р. — 5%."
+                            : "Закон № 4015-IX від 10.10.2024, чинний з 01.01.2025."
+                    });
+                else
+                    breakdown.Add(new CalculationBreakdownItem
+                    {
+                        Section = "fop", Label = "Загальна система — військовий збір не нараховується",
+                        Amount = 0m, Currency = "UAH",
+                        Note = $"ФОП на загальній системі сплачують ВЗ лише з 01.08.2024. Рік {profile.TaxYear} — не підпадає."
+                    });
             }
 
             if (fopUscUAH > 0m)
@@ -215,8 +314,8 @@ public class UkraineCalculator : ICountryTaxCalculator
                     Section = "fop", Label = "Unified Social Contribution (ЄСВ)",
                     Amount = fopUscUAH, Currency = "UAH",
                     Note = uscIsActual
-                        ? $"Actual ЄСВ entered by user. Statutory minimum: {UscMonthly:N0} UAH/month × 12 = {uscMinimum:N0} UAH."
-                        : $"Statutory minimum: 22% of min wage (8,000 UAH) = {UscMonthly:N0} UAH/month × 12. Enter actual paid amount for precision."
+                        ? $"Actual ЄСВ entered by user. Statutory minimum: {uscMonthlyForYear:N0} UAH/month × 12 = {uscMinimum:N0} UAH ({profile.TaxYear})."
+                        : $"Statutory minimum: 22% of min wage ({GetFopMinWage(profile.TaxYear):N0} UAH, {profile.TaxYear}) = {uscMonthlyForYear:N0} UAH/month × 12 = {uscMinimum:N0} UAH."
                 });
             }
 
