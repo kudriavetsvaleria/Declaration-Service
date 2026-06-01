@@ -66,22 +66,6 @@ public class ChangePasswordRequest
     public string NewPassword { get; set; } = string.Empty;
 }
 
-public class ForgotPasswordRequest
-{
-    [Required]
-    [EmailAddress]
-    [MaxLength(255)]
-    public string Email { get; set; } = string.Empty;
-}
-
-public class ResetPasswordRequest
-{
-    [Required]
-    [MinLength(8)]
-    [MaxLength(200)]
-    public string NewPassword { get; set; } = string.Empty;
-}
-
 public class UpdateProfileRequest
 {
     [MaxLength(100)]

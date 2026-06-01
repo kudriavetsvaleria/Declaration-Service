@@ -41,10 +41,8 @@ public class PolandCalculator : ICountryTaxCalculator
     private static readonly HashSet<string> SelfInsuredCategories = new() { "FREELANCE", "BUSINESS", "RENT", "OTHER" };
     private static readonly HashSet<string> SpecialTaxCategories = new() { "DIVIDEND", "INTEREST", "PROPERTY_SALE" };
 
+    public string CountryCode  => "PL";
     public string BaseCurrency => "PLN";
-
-    public bool CanHandle(string countryCode) =>
-        string.Equals(countryCode, "PL", StringComparison.OrdinalIgnoreCase);
 
     public TaxCalculationResult Calculate(TaxProfile profile, Dictionary<string, decimal> exchangeRates)
     {
@@ -406,14 +404,11 @@ public class PolandCalculator : ICountryTaxCalculator
             : 0m;
 
         // Ulga rehabilitacyjna (Art. 26 §1 pt 6 UPDOF):
-        // This is an EXPENSE-BASED deduction — taxpayer deducts ACTUAL documented rehabilitation
-        // expenses (transport, equipment, medication, etc.) up to category-specific limits.
-        // There is NO fixed deduction by disability percentage in Polish law.
-        // The user must enter their actual rehabilitation expenses via the medical deduction field.
-        // We therefore apply the medical expenses field as an approximation for this deduction.
-        var disabilityDeduction = 0m; // Handled via medicalDeduction below if HasDisability is set
+        // Deduction for rehabilitation expenses — only for disabled persons or their carers.
+        // Cap 7,500 PLN/year for medicines; other rehab expenses (transport, equipment) have no cap.
+        var disabilityDeduction = 0m; // Not a separate fixed amount in PL; integrated into medicalDeduction
 
-        var medicalDeduction = profile.Deductions.Medical.HasMedicalExpenses
+        var medicalDeduction = profile.Deductions.HasDisability && profile.Deductions.Medical.HasMedicalExpenses
             ? Math.Min(Math.Max(0m, profile.Deductions.Medical.Amount), 7500m)
             : 0m;
 

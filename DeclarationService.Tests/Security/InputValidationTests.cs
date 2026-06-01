@@ -49,22 +49,6 @@ public class InputValidationTests
         Assert.False(IsValid(model));
     }
 
-    // ── ForgotPasswordRequest ────────────────────────────────────────────────
-
-    [Fact]
-    public void ForgotPasswordRequest_InvalidEmail_FailsValidation()
-    {
-        var model = new ForgotPasswordRequest { Email = "not-an-email" };
-        Assert.False(IsValid(model));
-    }
-
-    [Fact]
-    public void ForgotPasswordRequest_EmailTooLong_FailsValidation()
-    {
-        var model = new ForgotPasswordRequest { Email = new string('a', 250) + "@x.com" };
-        Assert.False(IsValid(model));
-    }
-
     // ── CreateDeclarationRequest ─────────────────────────────────────────────
 
     [Fact]

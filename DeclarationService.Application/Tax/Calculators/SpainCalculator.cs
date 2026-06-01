@@ -217,10 +217,8 @@ public class SpainCalculator : ICountryTaxCalculator
     private static readonly HashSet<string> SpecialCategories =
         new() { "DIVIDEND", "INTEREST", "PROPERTY_SALE" };
 
+    public string CountryCode  => "ES";
     public string BaseCurrency => "EUR";
-
-    public bool CanHandle(string countryCode) =>
-        string.Equals(countryCode, "ES", StringComparison.OrdinalIgnoreCase);
 
     public TaxCalculationResult Calculate(TaxProfile profile, Dictionary<string, decimal> exchangeRates)
     {
@@ -423,17 +421,17 @@ public class SpainCalculator : ICountryTaxCalculator
             });
 
         // ── Donations tax credit (deducción por donativos) ────────────────────
-        // Art. 68.3 LIRPF: 80% of first 150 EUR + 35% (or 40% for habitual) of the rest.
+        // Art. 68.3 LIRPF + Ley 49/2002: 80% of first €250 + 35%/40% of the rest.
         // Applied as a TAX CREDIT (deducción de la cuota), not income deduction.
-        var donationsCredit = CalculateDonationsCredit(profile);
+        var donationsCredit = CalculateDonationsCredit(profile, taxableAfterMinimos);
         if (donationsCredit > 0)
             breakdown.Add(new CalculationBreakdownItem
             {
                 Section  = "credit",
-                Label    = "Deducción por donativos (Art. 68.3 LIRPF)",
+                Label    = "Deducción por donativos (Art. 68.3 LIRPF / Ley 49/2002)",
                 Amount   = donationsCredit,
                 Currency = "EUR",
-                Note     = "80% primeros 150 EUR + 35% resto (40% donantes habituales ≥3 años)."
+                Note     = "80% primeros 250 EUR + 35% resto (40% donantes habituales ≥3 años). Base máx.: 10% base liquidable."
             });
 
         var estimatedTaxEUR = stateTaxEUR + regionalTaxEUR + savingsTaxEUR - donationsCredit;
@@ -545,17 +543,23 @@ public class SpainCalculator : ICountryTaxCalculator
         return tranches[^1].MonthlyContrib * 12m;
     }
 
-    // ── Donations tax credit — Art. 68.3 LIRPF ───────────────────────────────
-    private static decimal CalculateDonationsCredit(TaxProfile profile)
+    // ── Donations tax credit — Art. 68.3 LIRPF / Ley 49/2002 ────────────────
+    // Applied as a deducción de la cuota (credit against tax due, not income deduction).
+    // Rates: 80% on first €250 (raised from €150 by Ley 13/2023, effective 2023 tax year),
+    //        40% on rest for habitual donors (IsPublicBenefit flag as proxy),
+    //        35% on rest for non-habitual donors.
+    // Base cap: eligible donation amount ≤ 10% of base liquidable (Art. 69.1 LIRPF).
+    private static decimal CalculateDonationsCredit(TaxProfile profile, decimal taxableIncome)
     {
         var total = profile.Deductions.Donations.Sum(d => Math.Max(0m, d.Amount));
         if (total <= 0m) return 0m;
 
-        // 80% on first 150 EUR, 35% on the rest (40% for habitual donors — use IsPublicBenefit as proxy)
+        // Cap eligible donation amount at 10% of base liquidable
+        var eligible      = Math.Min(total, Math.Max(0m, taxableIncome) * 0.10m);
         var isHabitual    = profile.Deductions.Donations.Any(d => d.IsPublicBenefit == true);
         var upperRate     = isHabitual ? 0.40m : 0.35m;
-        var firstBracket  = Math.Min(total, 150m);
-        var remainder     = Math.Max(0m, total - 150m);
+        var firstBracket  = Math.Min(eligible, 250m);
+        var remainder     = Math.Max(0m, eligible - 250m);
 
         return firstBracket * 0.80m + remainder * upperRate;
     }

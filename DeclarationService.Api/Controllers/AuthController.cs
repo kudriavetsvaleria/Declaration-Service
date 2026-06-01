@@ -1,11 +1,12 @@
 using DeclarationService.Application.Abstractions;
+using DeclarationService.Application.Auth;
+using DeclarationService.Domain.Entities; // UserRoles
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 using Contracts = DeclarationService.Api.Contracts;
-using Microsoft.Extensions.Hosting;
 
 namespace DeclarationService.Api.Controllers;
 
@@ -19,7 +20,6 @@ public class AuthController : ControllerBase
     private readonly ILogger<AuthController> _logger;
     private readonly SameSiteMode _cookieSameSite;
 
-    // Cookie name for the HttpOnly refresh token.
     private const string RefreshCookieName = "refreshToken";
 
     public AuthController(
@@ -29,25 +29,11 @@ public class AuthController : ControllerBase
         ILogger<AuthController> logger,
         IConfiguration configuration)
     {
-        _authService = authService;
+        _authService  = authService;
         _userRepository = userRepository;
-        _env = env;
-        _logger = logger;
+        _env          = env;
+        _logger       = logger;
 
-        // Read Cookie:SameSite from config (default: Lax).
-        //
-        // • Lax  — safe default: cookie is NOT sent on cross-site POST/XHR,
-        //          but IS sent on top-level cross-site GET navigation.
-        //          Works for both single-domain and cross-subdomain setups
-        //          (e.g. app.example.com → api.example.com).
-        //
-        // • Strict — even stricter: cookie not sent even on top-level navigation
-        //            from an external site. Use when frontend and backend share
-        //            exactly the same origin (e.g. localhost dev).
-        //
-        // POST /refresh and POST /logout always require the cookie, and since
-        // SameSite=Lax blocks cross-site POST requests, both values are safe
-        // against CSRF on those endpoints.
         var raw = configuration["Cookie:SameSite"] ?? "Lax";
         _cookieSameSite = Enum.TryParse<SameSiteMode>(raw, ignoreCase: true, out var parsed)
             ? parsed
@@ -62,30 +48,26 @@ public class AuthController : ControllerBase
         [FromBody] Contracts.RegisterRequest request,
         CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(request.Username))
+            return BadRequest(new { error = "Username is required." });
+        if (request.Username.Length is < 3 or > 50)
+            return BadRequest(new { error = "Username must be 3–50 characters." });
+        if (!System.Text.RegularExpressions.Regex.IsMatch(request.Username, @"^[a-zA-Z0-9_]+$"))
+            return BadRequest(new { error = "Username may only contain letters, digits and _." });
+        if (string.IsNullOrWhiteSpace(request.Password))
+            return BadRequest(new { error = "Password is required." });
+        if (request.Password.Length < 8)
+            return BadRequest(new { error = "Password must be at least 8 characters." });
+        if (request.Password.Length > 200)
+            return BadRequest(new { error = "Password is too long." });
+
         try
         {
-            if (string.IsNullOrWhiteSpace(request.Username))
-                return BadRequest(new { error = "Нікнейм обов'язковий" });
-            if (request.Username.Length < 3 || request.Username.Length > 50)
-                return BadRequest(new { error = "Нікнейм повинен містити від 3 до 50 символів" });
-            if (!System.Text.RegularExpressions.Regex.IsMatch(request.Username, @"^[a-zA-Z0-9_]+$"))
-                return BadRequest(new { error = "Нікнейм може містити лише латинські літери, цифри та _" });
-            if (string.IsNullOrWhiteSpace(request.Password))
-                return BadRequest(new { error = "Пароль обов'язковий" });
-            if (request.Password.Length < 8)
-                return BadRequest(new { error = "Пароль повинен містити щонайменше 8 символів" });
-            if (request.Password.Length > 200)
-                return BadRequest(new { error = "Пароль занадто довгий" });
-
-            var tokens = await _authService.RegisterAsync(
+            var result = await _authService.RegisterAsync(
                 request.Username, request.Password, string.Empty, string.Empty, ct);
 
-            var user = await _authService.GetUserFromTokenAsync(tokens.AccessToken, ct);
-            if (user is null)
-                return BadRequest(new { error = "Не вдалося створити користувача" });
-
-            SetRefreshTokenCookie(tokens.RefreshToken);
-            return Ok(BuildAuthResponse(tokens.AccessToken, user));
+            SetRefreshTokenCookie(result.RefreshToken);
+            return Ok(BuildAuthResponse(result));
         }
         catch (InvalidOperationException ex)
         {
@@ -94,15 +76,12 @@ public class AuthController : ControllerBase
         catch (DbUpdateException dbEx)
         {
             _logger.LogError(dbEx, "Database error during registration for username {Username}", request.Username);
-            var inner = dbEx.InnerException?.Message ?? dbEx.Message;
-            if (inner.Contains("FOREIGN KEY") || inner.Contains("CountryCode"))
-                return BadRequest(new { error = "Невірний код країни." });
-            return StatusCode(500, new { error = "Помилка бази даних при реєстрації." });
+            return StatusCode(500, new { error = "Database error during registration." });
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Unexpected error during registration for username {Username}", request.Username);
-            return StatusCode(500, new { error = "Помилка реєстрації. Будь ласка, спробуйте ще раз." });
+            return StatusCode(500, new { error = "Registration failed. Please try again." });
         }
     }
 
@@ -114,21 +93,17 @@ public class AuthController : ControllerBase
         [FromBody] Contracts.LoginRequest request,
         CancellationToken ct)
     {
-        var tokens = await _authService.LoginAsync(request.Username, request.Password, ct);
-        if (tokens is null)
+        var result = await _authService.LoginAsync(request.Username, request.Password, ct);
+        if (result is null)
         {
-            _logger.LogWarning("Failed login attempt for username {Username} from {IP}",
+            _logger.LogWarning("Failed login for username {Username} from {IP}",
                 request.Username, HttpContext.Connection.RemoteIpAddress);
-            return Unauthorized(new { error = "Невірний нікнейм або пароль" });
+            return Unauthorized(new { error = "Invalid username or password." });
         }
 
-        var user = await _authService.GetUserFromTokenAsync(tokens.AccessToken, ct);
-        if (user is null)
-            return Unauthorized(new { error = "Не вдалося отримати дані користувача" });
-
-        _logger.LogInformation("Successful login for user {UserId}", user.UserId);
-        SetRefreshTokenCookie(tokens.RefreshToken);
-        return Ok(BuildAuthResponse(tokens.AccessToken, user));
+        _logger.LogInformation("Successful login for user {UserId}", result.User.UserId);
+        SetRefreshTokenCookie(result.RefreshToken);
+        return Ok(BuildAuthResponse(result));
     }
 
     [HttpPost("refresh")]
@@ -136,27 +111,19 @@ public class AuthController : ControllerBase
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<Contracts.AuthResponse>> Refresh(CancellationToken ct)
     {
-        // Refresh token comes exclusively from the HttpOnly cookie — never from the body.
         var refreshToken = Request.Cookies[RefreshCookieName];
         if (string.IsNullOrWhiteSpace(refreshToken))
-            return Unauthorized(new { error = "Сесія закінчилась. Увійдіть знову." });
+            return Unauthorized(new { error = "Session expired. Please sign in again." });
 
-        var tokens = await _authService.RefreshAsync(refreshToken, ct);
-        if (tokens is null)
+        var result = await _authService.RefreshAsync(refreshToken, ct);
+        if (result is null)
         {
             ClearRefreshTokenCookie();
-            return Unauthorized(new { error = "Сесія закінчилась. Увійдіть знову." });
+            return Unauthorized(new { error = "Session expired. Please sign in again." });
         }
 
-        var user = await _authService.GetUserFromTokenAsync(tokens.AccessToken, ct);
-        if (user is null)
-        {
-            ClearRefreshTokenCookie();
-            return Unauthorized(new { error = "Не вдалося отримати дані користувача" });
-        }
-
-        SetRefreshTokenCookie(tokens.RefreshToken);
-        return Ok(BuildAuthResponse(tokens.AccessToken, user));
+        SetRefreshTokenCookie(result.RefreshToken);
+        return Ok(BuildAuthResponse(result));
     }
 
     [HttpPost("logout")]
@@ -169,7 +136,7 @@ public class AuthController : ControllerBase
             await _authService.RevokeRefreshTokenAsync(refreshToken, ct);
 
         ClearRefreshTokenCookie();
-        return Ok(new { message = "Вихід виконано" });
+        return Ok(new { message = "Signed out successfully." });
     }
 
     [HttpGet("me")]
@@ -178,8 +145,7 @@ public class AuthController : ControllerBase
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<Contracts.UserDto>> GetCurrentUser(CancellationToken ct)
     {
-        var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier);
-        if (userIdClaim == null || !Guid.TryParse(userIdClaim.Value, out var userId))
+        if (!TryGetCurrentUserId(out var userId))
             return Unauthorized();
 
         var user = await _userRepository.GetByIdAsync(userId, ct);
@@ -189,16 +155,15 @@ public class AuthController : ControllerBase
         return Ok(BuildUserDto(user));
     }
 
-    [Authorize]
     [HttpPut("profile")]
+    [Authorize]
     [ProducesResponseType(typeof(Contracts.UserDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<Contracts.UserDto>> UpdateProfile(
         [FromBody] Contracts.UpdateProfileRequest request,
         CancellationToken ct)
     {
-        var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier);
-        if (userIdClaim == null || !Guid.TryParse(userIdClaim.Value, out var userId))
+        if (!TryGetCurrentUserId(out var userId))
             return Unauthorized();
 
         var user = await _userRepository.GetByIdAsync(userId, ct);
@@ -208,9 +173,9 @@ public class AuthController : ControllerBase
         var lastName  = (request.LastName  ?? string.Empty).Trim();
 
         if (firstName.Length > 100)
-            return BadRequest(new { error = "Ім'я занадто довге (макс. 100 символів)" });
+            return BadRequest(new { error = "First name is too long (max 100 characters)." });
         if (lastName.Length > 100)
-            return BadRequest(new { error = "Прізвище занадто довге (макс. 100 символів)" });
+            return BadRequest(new { error = "Last name is too long (max 100 characters)." });
 
         user.FirstName = firstName;
         user.LastName  = lastName;
@@ -227,18 +192,14 @@ public class AuthController : ControllerBase
         [FromBody] Contracts.GoogleAuthRequest request,
         CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(request.AccessToken))
+            return BadRequest(new { error = "Google access token is required." });
+
         try
         {
-            if (string.IsNullOrWhiteSpace(request.AccessToken))
-                return BadRequest(new { error = "Google access token обов'язковий" });
-
-            var tokens = await _authService.GoogleAuthAsync(request.AccessToken, ct);
-            var user = await _authService.GetUserFromTokenAsync(tokens.AccessToken, ct);
-            if (user is null)
-                return BadRequest(new { error = "Не вдалося отримати дані користувача" });
-
-            SetRefreshTokenCookie(tokens.RefreshToken);
-            return Ok(BuildAuthResponse(tokens.AccessToken, user));
+            var result = await _authService.GoogleAuthAsync(request.AccessToken, ct);
+            SetRefreshTokenCookie(result.RefreshToken);
+            return Ok(BuildAuthResponse(result));
         }
         catch (InvalidOperationException ex)
         {
@@ -247,16 +208,13 @@ public class AuthController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "Google auth error");
-            return StatusCode(500, new { error = "Помилка Google авторизації. Будь ласка, спробуйте ще раз." });
+            return StatusCode(500, new { error = "Google authentication failed. Please try again." });
         }
     }
 
-    /// <summary>
-    /// Admin-only: manually confirm a user's email without a token.
-    /// Normal email confirmation uses GET /verify-email/{token}.
-    /// </summary>
+    /// <summary>Admin-only: manually confirm a user's email without a token.</summary>
     [HttpPost("confirm-email")]
-    [Authorize(Roles = "Admin")]
+    [Authorize(Roles = UserRoles.Admin)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult> ConfirmEmail(
@@ -264,81 +222,16 @@ public class AuthController : ControllerBase
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.Email))
-            return BadRequest(new { error = "Email обов'язковий" });
+            return BadRequest(new { error = "Email is required." });
 
         var result = await _authService.ConfirmEmailAsync(request.Email, ct);
         if (!result)
-            return BadRequest(new { error = "Не вдалося підтвердити email" });
+            return BadRequest(new { error = "Could not confirm email." });
 
         _logger.LogInformation("Admin {AdminId} manually confirmed email {Email}",
-            User.FindFirst(ClaimTypes.NameIdentifier)?.Value, request.Email);
-        return Ok(new { message = "Email підтверджено" });
-    }
+            User.FindFirstValue(ClaimTypes.NameIdentifier), request.Email);
 
-    [HttpGet("verify-email/{token}")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult> VerifyEmail([FromRoute] string token, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(token) || token.Length > 128)
-            return BadRequest(new { error = "Недійсний токен" });
-
-        var result = await _authService.VerifyEmailByTokenAsync(token, ct);
-        if (!result)
-            return BadRequest(new { error = "Недійсний або прострочений токен підтвердження" });
-
-        return Ok(new { message = "Email успішно підтверджено" });
-    }
-
-    [HttpPost("resend-verification")]
-    [Authorize]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    public async Task<ActionResult> ResendVerification(CancellationToken ct)
-    {
-        var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier);
-        if (userIdClaim == null || !Guid.TryParse(userIdClaim.Value, out var userId))
-            return Unauthorized();
-
-        await _authService.SendVerificationEmailAsync(userId, ct);
-        return Ok(new { message = "Лист верифікації надіслано" });
-    }
-
-    [HttpPost("forgot-password")]
-    [EnableRateLimiting("auth")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    public async Task<ActionResult> ForgotPassword(
-        [FromBody] Contracts.ForgotPasswordRequest request,
-        CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(request.Email) || request.Email.Length > 255)
-            return Ok(new { message = "Якщо акаунт існує, лист з інструкціями надіслано" });
-
-        await _authService.ForgotPasswordAsync(request.Email, ct);
-        return Ok(new { message = "Якщо акаунт існує, лист з інструкціями надіслано" });
-    }
-
-    [HttpPost("reset-password/{token}")]
-    [EnableRateLimiting("auth")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult> ResetPassword(
-        [FromRoute] string token,
-        [FromBody] Contracts.ResetPasswordRequest request,
-        CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(token) || token.Length > 128)
-            return BadRequest(new { error = "Недійсний токен" });
-
-        if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 8)
-            return BadRequest(new { error = "Пароль повинен містити щонайменше 8 символів" });
-        if (request.NewPassword.Length > 200)
-            return BadRequest(new { error = "Пароль занадто довгий" });
-
-        var result = await _authService.ResetPasswordAsync(token, request.NewPassword, ct);
-        if (!result)
-            return BadRequest(new { error = "Недійсний або прострочений токен відновлення" });
-
-        return Ok(new { message = "Пароль успішно змінено" });
+        return Ok(new { message = "Email confirmed." });
     }
 
     [HttpPost("change-password")]
@@ -349,45 +242,44 @@ public class AuthController : ControllerBase
         [FromBody] Contracts.ChangePasswordRequest request,
         CancellationToken ct)
     {
-        var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier);
-        if (userIdClaim == null || !Guid.TryParse(userIdClaim.Value, out var userId))
+        if (!TryGetCurrentUserId(out var userId))
             return Unauthorized();
 
         if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 8)
-            return BadRequest(new { error = "Новий пароль повинен містити щонайменше 8 символів" });
+            return BadRequest(new { error = "New password must be at least 8 characters." });
         if (request.NewPassword.Length > 200)
-            return BadRequest(new { error = "Новий пароль занадто довгий" });
+            return BadRequest(new { error = "New password is too long." });
 
         var result = await _authService.ChangePasswordAsync(userId, request.OldPassword, request.NewPassword, ct);
         if (!result)
-            return BadRequest(new { error = "Невірний старий пароль" });
+            return BadRequest(new { error = "Incorrect current password." });
 
         _logger.LogInformation("User {UserId} changed their password", userId);
-        return Ok(new { message = "Пароль змінено" });
+        return Ok(new { message = "Password changed successfully." });
     }
 
-    // ── Cookie helpers ───────────────────────────────────────────────────────
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private bool TryGetCurrentUserId(out Guid userId)
+    {
+        var claim = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        return Guid.TryParse(claim, out userId);
+    }
 
     private void SetRefreshTokenCookie(string token)
     {
         Response.Cookies.Append(RefreshCookieName, token, new CookieOptions
         {
             HttpOnly = true,
-            // In development the backend runs on plain HTTP → Secure must be false.
-            // In production HTTPS is mandatory → Secure = true.
             Secure   = !_env.IsDevelopment(),
             SameSite = _cookieSameSite,
             Expires  = DateTimeOffset.UtcNow.AddDays(7),
-            // Restrict the cookie to auth routes only — it will not be sent
-            // to /api/v1/declarations or any other route.
             Path     = "/api/v1/auth",
         });
     }
 
     private void ClearRefreshTokenCookie()
     {
-        // The options on Delete must match the original Set-Cookie exactly
-        // (same Path, SameSite, Secure) so the browser removes the right cookie.
         Response.Cookies.Delete(RefreshCookieName, new CookieOptions
         {
             HttpOnly = true,
@@ -397,11 +289,28 @@ public class AuthController : ControllerBase
         });
     }
 
-    // ── Allowlist ────────────────────────────────────────────────────────────
+    // ── DTO builders ──────────────────────────────────────────────────────────
 
-    // ── DTO builders ─────────────────────────────────────────────────────────
+    private static Contracts.AuthResponse BuildAuthResponse(AuthResult result) => new()
+    {
+        Token = result.AccessToken,
+        User  = BuildUserInfo(result.User)
+    };
 
-    private static Contracts.UserDto BuildUserDto(DeclarationService.Domain.Entities.User user) => new()
+    private static Contracts.UserDto BuildUserInfo(UserInfo u) => new()
+    {
+        Id             = u.UserId.ToString(),
+        Username       = u.Username,
+        Email          = u.Email,
+        FirstName      = u.FirstName,
+        LastName       = u.LastName,
+        Role           = u.Role,
+        EmailConfirmed = u.EmailConfirmed,
+        HasGoogleAuth  = u.HasGoogleAuth,
+        LastLoginAtUtc = u.LastLoginAtUtc?.ToString("O"),
+    };
+
+    private static Contracts.UserDto BuildUserDto(Domain.Entities.User user) => new()
     {
         Id             = user.UserId.ToString(),
         Username       = user.Username,
@@ -413,9 +322,4 @@ public class AuthController : ControllerBase
         HasGoogleAuth  = user.GoogleId is not null,
         LastLoginAtUtc = user.LastLoginAtUtc?.ToString("O"),
     };
-
-    private static Contracts.AuthResponse BuildAuthResponse(
-        string accessToken,
-        DeclarationService.Domain.Entities.User user) =>
-        new() { Token = accessToken, User = BuildUserDto(user) };
 }

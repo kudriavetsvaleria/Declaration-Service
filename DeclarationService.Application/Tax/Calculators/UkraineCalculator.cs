@@ -61,10 +61,8 @@ public class UkraineCalculator : ICountryTaxCalculator
     private static readonly HashSet<string> StandardCategories =
         new() { "EMPLOYMENT", "FREELANCE", "BUSINESS", "RENT", "ROYALTY", "PENSION", "OTHER" };
 
+    public string CountryCode  => "UA";
     public string BaseCurrency => "UAH";
-
-    public bool CanHandle(string countryCode) =>
-        string.Equals(countryCode, "UA", StringComparison.OrdinalIgnoreCase);
 
     public TaxCalculationResult Calculate(TaxProfile profile, Dictionary<string, decimal> exchangeRates)
     {
@@ -487,8 +485,14 @@ public class UkraineCalculator : ICountryTaxCalculator
         // Ukraine education cap = 100% of taxable income
         education = Math.Min(education, Math.Max(0m, taxableIncome));
 
-        var voluntary = Math.Max(0m, profile.Deductions.VoluntaryContributions.Pension)
-                      + Math.Max(0m, profile.Deductions.VoluntaryContributions.Health);
+        // ст. 166.3.5 ПКУ: cap = 1.4 × прожитковий мінімум per month per insurance contract.
+        // Living wage: 3,028 UAH (2024); 3,226 UAH (2025+).
+        var livingWage     = profile.TaxYear >= 2025 ? 3_226m : 3_028m;
+        var voluntaryAnnualCap = livingWage * 1.4m * 12m;
+        var voluntary = Math.Min(
+            Math.Max(0m, profile.Deductions.VoluntaryContributions.Pension)
+          + Math.Max(0m, profile.Deductions.VoluntaryContributions.Health),
+            voluntaryAnnualCap);
 
         var disability = 0m;
         if (profile.Deductions.HasDisability && (profile.Deductions.DisabilityPercentage ?? 0) >= 50)

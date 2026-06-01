@@ -93,6 +93,25 @@ public class GermanyCalculator : ICountryTaxCalculator
     // §10b EStG: up to 20% of total income (Gesamtbetrag der Einkünfte).
     private const decimal DonationCapRatio = 0.20m;
 
+    // ── §33 EStG — Außergewöhnliche Belastungen (extraordinary expenses) ──────
+    // Medical expenses are deductible only above the zumutbare Belastung threshold.
+    // Threshold is progressive across three income segments (§33 Abs. 3 EStG).
+    private static decimal ZumutbareLastung(decimal income, int childCount)
+    {
+        // Rates per segment: [0–15 340 EUR] [15 340–51 130 EUR] [above 51 130 EUR]
+        var rates = childCount switch
+        {
+            0     => (0.05m, 0.06m, 0.07m),
+            1 or 2 => (0.04m, 0.05m, 0.06m),
+            _     => (0.02m, 0.03m, 0.04m)
+        };
+        const decimal B1 = 15_340m, B2 = 51_130m;
+        var t1 = Math.Min(income, B1) * rates.Item1;
+        var t2 = Math.Max(0m, Math.Min(income, B2) - B1) * rates.Item2;
+        var t3 = Math.Max(0m, income - B2) * rates.Item3;
+        return t1 + t2 + t3;
+    }
+
     // ── Voluntary contribution cap ────────────────────────────────────────────
     // §10 Abs. 3 EStG: Basisversorgung (basic pension provision) cap 2024: 27,566 EUR
     // VoluntaryCapEUR is now year-dependent — use GetVoluntaryCap(taxYear)
@@ -127,10 +146,8 @@ public class GermanyCalculator : ICountryTaxCalculator
     private static readonly HashSet<string> InvestmentCategories =
         new() { "DIVIDEND", "INTEREST", "PROPERTY_SALE" };
 
+    public string CountryCode  => "DE";
     public string BaseCurrency => "EUR";
-
-    public bool CanHandle(string countryCode) =>
-        string.Equals(countryCode, "DE", StringComparison.OrdinalIgnoreCase);
 
     public TaxCalculationResult Calculate(TaxProfile profile, Dictionary<string, decimal> exchangeRates)
     {
@@ -288,6 +305,20 @@ public class GermanyCalculator : ICountryTaxCalculator
         var appliedDeduction    = Math.Min(preDeductionTaxable, deductions.Total);
         var taxableRegularEUR   = Math.Max(0m, preDeductionTaxable - appliedDeduction);
 
+        if (deductions.Medical > 0m)
+        {
+            var threshold = ZumutbareLastung(Math.Max(0m, preDeductionTaxable), profile.Deductions.Children.Count);
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "deduction",
+                Label    = "Außergewöhnliche Belastungen — medizinische Kosten (§33 EStG)",
+                Amount   = deductions.Medical,
+                Currency = "EUR",
+                Note     = $"Nur der Betrag über der zumutbaren Belastung ({threshold:F0} EUR) ist abzugsfähig. " +
+                           "Schwelle hängt von Einkommen und Kinderzahl ab (§33 Abs. 3 EStG)."
+            });
+        }
+
         breakdown.Add(new CalculationBreakdownItem
         {
             Section  = "deduction",
@@ -385,7 +416,7 @@ public class GermanyCalculator : ICountryTaxCalculator
                 Education  = 0m,
                 Voluntary  = deductions.Voluntary,
                 Donations  = deductions.Donations,
-                Renovation = 0m,
+                Renovation = deductions.Medical,
                 Total      = appliedDeduction + kinderfreibetragApplied
             },
             DividendTax         = investmentTaxEUR,
@@ -436,7 +467,7 @@ public class GermanyCalculator : ICountryTaxCalculator
     }
 
     // ── Deduction calculation ─────────────────────────────────────────────────
-    private static (decimal Disability, decimal Voluntary, decimal Donations, decimal Total)
+    private static (decimal Disability, decimal Voluntary, decimal Donations, decimal Medical, decimal Total)
         CalculateDeductions(TaxProfile profile, decimal taxableIncome)
     {
         // §33b Abs. 3 EStG — Behinderten-Pauschbetrag by GdB bracket
@@ -461,8 +492,19 @@ public class GermanyCalculator : ICountryTaxCalculator
             profile.Deductions.Donations.Sum(d => Math.Max(0m, d.Amount)),
             Math.Max(0m, taxableIncome) * DonationCapRatio);
 
-        var total = disability + voluntary + donations;
-        return (disability, voluntary, donations, total);
+        // §33 EStG — Außergewöhnliche Belastungen (medical / extraordinary expenses).
+        // Only the amount exceeding the zumutbare Belastung is deductible.
+        var medical = 0m;
+        if (profile.Deductions.Medical.HasMedicalExpenses)
+        {
+            var amount    = Math.Max(0m, profile.Deductions.Medical.Amount);
+            var childCount = profile.Deductions.Children.Count;
+            var threshold = ZumutbareLastung(Math.Max(0m, taxableIncome), childCount);
+            medical = Math.Max(0m, amount - threshold);
+        }
+
+        var total = disability + voluntary + donations + medical;
+        return (disability, voluntary, donations, medical, total);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

@@ -17,6 +17,7 @@ public class SpainCalculatorTests
     private static TaxProfile BaseProfile() => new()
     {
         TaxYear = 2024,
+        ResidencePeriods = [new ResidencePeriod { Country = "ES", Start = "2024-01-01", End = "2024-12-31" }],
         Deductions = new TaxDeductions
         {
             Children = [], MortgageInterest = new MortgageInfo(), Education = new EducationInfo(),
@@ -42,8 +43,8 @@ public class SpainCalculatorTests
         Assert.Equal(22_450m, r.TotalTaxableIncomeBGN); // regular taxable only
         Assert.InRange(r.EstimatedTaxBGN, 4_895m, 4_910m);
 
-        // Breakdown should NOT contain a regional line with non-zero amount (community not selected)
-        var regionalItem = r.Breakdown.FirstOrDefault(b => b.Label.Contains("regional portion"));
+        // Breakdown should contain a regional/autonómica line with zero amount (no community selected)
+        var regionalItem = r.Breakdown.FirstOrDefault(b => b.Label.Contains("autonómico"));
         Assert.NotNull(regionalItem);
         Assert.Equal(0m, regionalItem.Amount);
     }
@@ -60,8 +61,8 @@ public class SpainCalculatorTests
 
         var r = _calc.Calculate(p, Rates);
 
-        var stateTax = r.Breakdown.First(b => b.Label.Contains("state portion")).Amount;
-        var regionalTax = r.Breakdown.First(b => b.Label.Contains("regional portion")).Amount;
+        var stateTax = r.Breakdown.First(b => b.Label.Contains("tramo estatal")).Amount;
+        var regionalTax = r.Breakdown.First(b => b.Label.Contains("autonómico")).Amount;
 
         Assert.InRange(stateTax, 4_895m, 4_910m);
         Assert.InRange(regionalTax, 2_080m, 2_110m);
@@ -98,8 +99,9 @@ public class SpainCalculatorTests
         var r = _calc.Calculate(p, Rates);
 
         Assert.InRange(r.DividendTax, 4_075m, 4_085m);
-        // No state progressive tax on dividend
-        var stateTax = r.Breakdown.First(b => b.Label.Contains("state portion")).Amount;
+        // No state progressive tax on dividend income
+        var stateTaxItem = r.Breakdown.FirstOrDefault(b => b.Label.Contains("tramo estatal"));
+        var stateTax = stateTaxItem?.Amount ?? 0m;
         Assert.Equal(0m, stateTax);
     }
 
@@ -171,7 +173,7 @@ public class SpainCalculatorTests
 
         var r = _calc.Calculate(p, Rates);
 
-        var regionalTax = r.Breakdown.First(b => b.Label.Contains("regional portion")).Amount;
+        var regionalTax = r.Breakdown.First(b => b.Label.Contains("autonómico")).Amount;
         Assert.True(regionalTax > 0m, $"Community {community} should produce non-zero regional tax");
     }
 }

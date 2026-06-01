@@ -17,6 +17,7 @@ public class UkraineCalculatorTests
     private static TaxProfile BaseProfile() => new()
     {
         TaxYear = 2025,
+        ResidencePeriods = [new ResidencePeriod { Country = "UA", Start = "2025-01-01", End = "2025-12-31" }],
         Deductions = new TaxDeductions
         {
             Children = [], MortgageInterest = new MortgageInfo(), Education = new EducationInfo(),
@@ -49,11 +50,13 @@ public class UkraineCalculatorTests
     {
         var p = BaseProfile();
         p.TaxYear = 2024;
+        // Residence period must match TaxYear to get yearFraction = 1.0
+        p.ResidencePeriods = [new ResidencePeriod { Country = "UA", Start = "2024-01-01", End = "2024-12-31" }];
         p.Incomes = [new IncomeItem { Category = "EMPLOYMENT", GrossAmount = 100_000m, Currency = "UAH", Period = "YEAR" }];
 
         var r = _calc.Calculate(p, Rates);
 
-        // PIT = 18,000; military = 100,000 Г— 1.5% = 1,500; total = 19,500
+        // PIT = 100,000 × 18% = 18,000; military (2024) = 100,000 × 1.5% = 1,500; total = 19,500
         Assert.Equal(19_500m, r.EstimatedTaxBGN);
     }
 
@@ -140,8 +143,8 @@ public class UkraineCalculatorTests
 
         var r = _calc.Calculate(p, Rates);
 
-        var singleTax = r.Breakdown.First(b => b.Label.Contains("single tax")).Amount;
-        var military = r.Breakdown.First(b => b.Label.Contains("military levy") && b.Section == "fop").Amount;
+        var singleTax = r.Breakdown.First(b => b.Label.Contains("єдиний") || b.Label.Contains("single tax")).Amount;
+        var military = r.Breakdown.First(b => (b.Label.Contains("військовий") || b.Label.Contains("military")) && b.Section == "fop").Amount;
 
         Assert.Equal(800m * 12m, singleTax);    // 9,600
         Assert.Equal(800m * 12m, military);      // 9,600
@@ -159,7 +162,7 @@ public class UkraineCalculatorTests
 
         var r = _calc.Calculate(p, Rates);
 
-        var singleTax = r.Breakdown.First(b => b.Label.Contains("single tax")).Amount;
+        var singleTax = r.Breakdown.First(b => b.Label.Contains("єдиний") || b.Label.Contains("single tax")).Amount;
         Assert.Equal(1_600m * 12m, singleTax);  // 19,200
     }
 
@@ -176,8 +179,8 @@ public class UkraineCalculatorTests
 
         var r = _calc.Calculate(p, Rates);
 
-        var singleTax = r.Breakdown.First(b => b.Label.Contains("single tax")).Amount;
-        var military = r.Breakdown.First(b => b.Label.Contains("military levy") && b.Section == "fop").Amount;
+        var singleTax = r.Breakdown.First(b => b.Label.Contains("єдиний") || b.Label.Contains("single tax")).Amount;
+        var military = r.Breakdown.First(b => (b.Label.Contains("військовий") || b.Label.Contains("military")) && b.Section == "fop").Amount;
 
         Assert.Equal(500_000m * 0.05m, singleTax);   // 25,000
         Assert.Equal(500_000m * 0.01m, military);     // 5,000
@@ -196,7 +199,7 @@ public class UkraineCalculatorTests
 
         var r = _calc.Calculate(p, Rates);
 
-        var singleTax = r.Breakdown.First(b => b.Label.Contains("single tax")).Amount;
+        var singleTax = r.Breakdown.First(b => b.Label.Contains("єдиний") || b.Label.Contains("single tax")).Amount;
         Assert.Equal(500_000m * 0.03m, singleTax);   // 15,000
     }
 

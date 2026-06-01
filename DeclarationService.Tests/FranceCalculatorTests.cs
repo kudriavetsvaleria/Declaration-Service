@@ -18,6 +18,7 @@ public class FranceCalculatorTests
     {
         TaxYear = 2024,
         FilingMode = "INDIVIDUAL",
+        ResidencePeriods = [new ResidencePeriod { Country = "FR", Start = "2024-01-01", End = "2024-12-31" }],
         Deductions = new TaxDeductions
         {
             Children = [], MortgageInterest = new MortgageInfo(), Education = new EducationInfo(),
@@ -100,7 +101,7 @@ public class FranceCalculatorTests
         Assert.True(r.EstimatedTaxBGN < single.EstimatedTaxBGN);
     }
 
-    // PFU: investment income at 31.4%
+    // PFU: investment income at 30% (Prélèvement Forfaitaire Unique, current rate)
     [Fact]
     public void DividendIncome_PFU31Point4Percent()
     {
@@ -109,8 +110,8 @@ public class FranceCalculatorTests
 
         var r = _calc.Calculate(p, Rates);
 
-        Assert.Equal(20_000m * 0.314m, r.DividendTax);
-        Assert.Equal(20_000m * 0.314m, r.EstimatedTaxBGN);
+        Assert.Equal(20_000m * 0.30m, r.DividendTax);
+        Assert.Equal(20_000m * 0.30m, r.EstimatedTaxBGN);
     }
 
     // Salary allowance: min 504, max 14,171

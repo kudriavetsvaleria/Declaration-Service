@@ -54,6 +54,14 @@ public class BulgariaCalculator : ICountryTaxCalculator
     private static readonly HashSet<string> EmployerPaidCategories   = new() { "EMPLOYMENT", "PENSION" };
     private static readonly HashSet<string> SelfInsuredCategories    = new() { "FREELANCE", "RENT", "ROYALTY", "OTHER" };
 
+    // Static fallback rates (BGN per 1 unit of each currency).
+    // Used when the live rate service is unavailable or does not return a rate for the currency.
+    private static readonly Dictionary<string, decimal> FallbackRates = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["BGN"] = 1m, ["EUR"] = 1.95583m, ["USD"] = 1.80m,
+        ["GBP"] = 2.31m, ["PLN"] = 0.45m, ["UAH"] = 0.045m, ["CZK"] = 0.078m
+    };
+
     // ── Year-dependent deduction limits (чл. 22в, 18, 22г ЗДДФЛ) ─────────────
     /// <summary>
     /// Children tax deduction (чл. 22в ЗДДФЛ).
@@ -83,10 +91,8 @@ public class BulgariaCalculator : ICountryTaxCalculator
     private static decimal GetEducationDeductionMax(int taxYear) =>
         taxYear >= 2023 ? 5_000m : 1_000m;
 
-    public string BaseCurrency => "BGN";
-
-    public bool CanHandle(string countryCode) =>
-        string.Equals(countryCode, "BG", StringComparison.OrdinalIgnoreCase);
+    public string CountryCode   => "BG";
+    public string BaseCurrency  => "BGN";
 
     public TaxCalculationResult Calculate(TaxProfile profile, Dictionary<string, decimal> exchangeRates)
     {
@@ -530,10 +536,21 @@ public class BulgariaCalculator : ICountryTaxCalculator
         if (taxableIncome > 0)
             voluntaryDeduction = Math.Min(voluntaryDeduction, taxableIncome * 0.10m);
 
-        // Art. 22 §1 — charitable donations
-        // 50% of donation to public-benefit org, 30% to other org (per Art. 22 §1 ЗДДФЛ)
-        var donationsDeduction = profile.Deductions.Donations.Sum(d =>
-            d.Amount * (d.IsPublicBenefit == true ? 0.50m : 0.30m));
+        // Art. 22 §1 ЗДДФЛ — charitable donations
+        // Deductible amount = full donation sum, capped at % of taxable income per recipient type:
+        //   • Public-benefit organizations (ЗЮЛНЦ Art. 38): up to 15% of taxable income
+        //   • Other eligible charities (hospitals, schools, etc.): up to 5% of taxable income
+        // Combined cap across all donation types: 65% of annual taxable income (Art. 25 §3 ЗДДФЛ)
+        var publicBenefitDonations = profile.Deductions.Donations
+            .Where(d => d.IsPublicBenefit == true)
+            .Sum(d => Math.Max(0m, d.Amount));
+        var standardDonations = profile.Deductions.Donations
+            .Where(d => d.IsPublicBenefit != true)
+            .Sum(d => Math.Max(0m, d.Amount));
+        var taxBase = Math.Max(0m, taxableIncome);
+        var donationsDeduction = Math.Min(
+            Math.Min(publicBenefitDonations, taxBase * 0.15m) + Math.Min(standardDonations, taxBase * 0.05m),
+            taxBase * 0.65m);
 
         // Art. 22г ЗДДФЛ — home renovation (max 2 000 BGN, in force since 2019)
         var renovationDeduction = profile.Deductions.HomeRenovation.HasRenovation && profile.TaxYear >= 2019
@@ -571,8 +588,12 @@ public class BulgariaCalculator : ICountryTaxCalculator
         return age;
     }
 
-    private static decimal GetRate(string? currency, Dictionary<string, decimal> rates) =>
-        rates.TryGetValue(currency ?? "BGN", out var r) ? r : 1m;
+    private static decimal GetRate(string? currency, Dictionary<string, decimal> rates)
+    {
+        var cur = currency ?? "BGN";
+        if (rates.TryGetValue(cur, out var r)) return r;
+        return FallbackRates.TryGetValue(cur, out var f) ? f : 1m;
+    }
 
     private static decimal GetPeriodMultiplier(string? period, int? monthsActive, decimal yearFraction = 1m) =>
         period == "MONTH" ? Math.Min(12, Math.Max(1, monthsActive ?? 12)) : yearFraction;

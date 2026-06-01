@@ -49,13 +49,24 @@ public class FranceCalculator : ICountryTaxCalculator
     private const decimal SalaryAllowanceMin  = 504m;   // 2024 (updated from 495 EUR)
     private const decimal SalaryAllowanceMax  = 14_171m; // 2024
 
-    // ── Voluntary pension deduction cap ───────────────────────────────────────
-    // Art. 163 quatervicies CGI (PERP/PER): 10% of net professional income, max ~35 000 EUR
-    private const decimal VoluntaryCap = 12_000m;  // simplified cap for non-entrepreneur
+    // ── Voluntary pension deduction (PER/PERIN) ───────────────────────────────
+    // Art. 163 quatervicies CGI: 10% of net professional income of the prior year.
+    // Minimum floor: 4,637 EUR (2024); Maximum ceiling: 37,094 EUR (2024, ~8× PASS).
+    // We use current taxable income as a proxy for prior-year income (close enough for a wizard).
+    private const decimal PerDeductionRate  = 0.10m;
+    private const decimal PerFloorEUR       = 4_637m;
+    private const decimal PerCeilingEUR     = 37_094m;
 
-    // ── Donation deduction ────────────────────────────────────────────────────
-    // Art. 200 CGI: 20% of revenu net imposable
-    private const decimal DonationCapRatio = 0.20m;
+    // ── Donation tax credit (réduction d'impôt pour dons) ─────────────────────
+    // Art. 200 CGI: credit applied against tax due (NOT an income deduction).
+    // Eligible donation capped at 20% of revenu net imposable.
+    // 75% rate for hardship organizations (CCAS, Restos du Cœur, DV shelters — IsPublicBenefit flag)
+    //   up to €2,000 threshold (raised from €1,000 by Loi de finances 2026, effective Oct 14 2025).
+    // 66% rate for general public-interest organizations.
+    private const decimal DonationCapRatio          = 0.20m;
+    private const decimal DonationHardshipThreshold = 2_000m;
+    private const decimal DonationHardshipRate      = 0.75m;
+    private const decimal DonationStandardRate      = 0.66m;
 
     // ── Quotient familial plafonnement ────────────────────────────────────────
     // The tax benefit per extra half-part cannot exceed 1,759 EUR (2024 income / LFI 2025).
@@ -75,10 +86,8 @@ public class FranceCalculator : ICountryTaxCalculator
     private static readonly HashSet<string> SpecialCategories =
         new() { "DIVIDEND", "INTEREST", "PROPERTY_SALE" };
 
+    public string CountryCode  => "FR";
     public string BaseCurrency => "EUR";
-
-    public bool CanHandle(string countryCode) =>
-        string.Equals(countryCode, "FR", StringComparison.OrdinalIgnoreCase);
 
     public TaxCalculationResult Calculate(TaxProfile profile, Dictionary<string, decimal> exchangeRates)
     {
@@ -209,6 +218,7 @@ public class FranceCalculator : ICountryTaxCalculator
         var deductions          = CalculateDeductions(profile, preDeductionTaxable);
         var appliedDeduction    = Math.Min(preDeductionTaxable, deductions.Total);
         var taxableRegularEUR   = Math.Max(0m, preDeductionTaxable - appliedDeduction);
+        var donationsCredit     = CalculateDonationsCredit(profile, taxableRegularEUR);
 
         breakdown.Add(new CalculationBreakdownItem
         {
@@ -268,7 +278,18 @@ public class FranceCalculator : ICountryTaxCalculator
                 Note     = "12.8% IR + 17.2% prélèvements sociaux. Dividendes, intérêts, plus-values."
             });
 
-        var estimatedTaxEUR = regularTaxEUR + investmentTaxEUR;
+        if (donationsCredit > 0m)
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "credit",
+                Label    = "Réduction d'impôt — dons aux œuvres (Art. 200 CGI)",
+                Amount   = donationsCredit,
+                Currency = "EUR",
+                Note     = "75% sur les 2 000 premiers EUR (organismes d'aide aux personnes en difficulté) " +
+                           "ou 66% pour les autres organismes d'intérêt général. Plafond: 20% du revenu net imposable."
+            });
+
+        var estimatedTaxEUR = Math.Max(0m, regularTaxEUR + investmentTaxEUR - donationsCredit);
         var remaining       = estimatedTaxEUR - taxPaidEUR;
         var overpayment     = remaining < 0m ? Math.Abs(remaining) : 0m;
         var remainingTaxEUR = Math.Max(0m, remaining);
@@ -309,7 +330,7 @@ public class FranceCalculator : ICountryTaxCalculator
                 Mortgage   = 0m,
                 Education  = 0m,
                 Voluntary  = deductions.Voluntary,
-                Donations  = deductions.Donations,
+                Donations  = donationsCredit,
                 Renovation = 0m,
                 Total      = appliedDeduction
             },
@@ -354,19 +375,14 @@ public class FranceCalculator : ICountryTaxCalculator
         };
     }
 
-    // ── Deductions ────────────────────────────────────────────────────────────
-    private static (decimal Disability, decimal Voluntary, decimal Donations, decimal Total)
+    // ── Income deductions ─────────────────────────────────────────────────────
+    private static (decimal Disability, decimal Voluntary, decimal Total)
         CalculateDeductions(TaxProfile profile, decimal taxableIncome)
     {
-        // Art. 200 CGI — dons aux œuvres (20% du revenu net imposable)
-        var donations = Math.Min(
-            profile.Deductions.Donations.Sum(d => Math.Max(0m, d.Amount)),
-            Math.Max(0m, taxableIncome) * DonationCapRatio);
-
-        // Art. 163 quatervicies CGI — épargne retraite (PER/PERP)
-        var voluntary = Math.Min(
-            Math.Max(0m, profile.Deductions.VoluntaryContributions.Pension),
-            VoluntaryCap);
+        // Art. 163 quatervicies CGI — épargne retraite (PER/PERP/PERIN)
+        // Cap = max(floor, min(10% × income, ceiling))
+        var perCap = Math.Max(PerFloorEUR, Math.Min(Math.Max(0m, taxableIncome) * PerDeductionRate, PerCeilingEUR));
+        var voluntary = Math.Min(Math.Max(0m, profile.Deductions.VoluntaryContributions.Pension), perCap);
 
         // Art. 157 bis CGI — disability: percentage-based floor deduction
         var disability = 0m;
@@ -379,8 +395,38 @@ public class FranceCalculator : ICountryTaxCalculator
                 disability = Math.Max(taxableIncome * 0.10m, 2_700m);
         }
 
-        var total = donations + voluntary + disability;
-        return (disability, voluntary, donations, total);
+        var total = voluntary + disability;
+        return (disability, voluntary, total);
+    }
+
+    // ── Donations tax credit — Art. 200 CGI ───────────────────────────────────
+    // This is a réduction d'impôt (deducted from tax due), NOT an income deduction.
+    private static decimal CalculateDonationsCredit(TaxProfile profile, decimal taxableIncome)
+    {
+        var hardshipTotal = profile.Deductions.Donations
+            .Where(d => d.IsPublicBenefit == true)
+            .Sum(d => Math.Max(0m, d.Amount));
+        var standardTotal = profile.Deductions.Donations
+            .Where(d => d.IsPublicBenefit != true)
+            .Sum(d => Math.Max(0m, d.Amount));
+        var total = hardshipTotal + standardTotal;
+        if (total <= 0m) return 0m;
+
+        // Cap eligible donation amount at 20% of revenu net imposable
+        var cap = Math.Max(0m, taxableIncome) * DonationCapRatio;
+        if (total > cap)
+        {
+            var ratio = cap / total;
+            hardshipTotal *= ratio;
+            standardTotal *= ratio;
+        }
+
+        // 75% on first €2,000 of hardship donations, 66% on the rest
+        var hardshipCredit = Math.Min(hardshipTotal, DonationHardshipThreshold) * DonationHardshipRate
+                           + Math.Max(0m, hardshipTotal - DonationHardshipThreshold) * DonationStandardRate;
+        var standardCredit = standardTotal * DonationStandardRate;
+
+        return hardshipCredit + standardCredit;
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

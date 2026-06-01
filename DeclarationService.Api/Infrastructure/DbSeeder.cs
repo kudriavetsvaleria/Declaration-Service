@@ -1,4 +1,5 @@
 using DeclarationService.Application.Security;
+using DeclarationService.Domain.Entities;
 using DeclarationService.Infrastructure.Persistence;
 using DeclarationService.Infrastructure.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -47,7 +48,7 @@ public static class DbSeeder
         if (existing is not null)
         {
             var changed = false;
-            if (existing.Role != "Admin")           { existing.Role = "Admin";           changed = true; }
+            if (existing.Role != UserRoles.Admin)   { existing.Role = UserRoles.Admin;   changed = true; }
             if (!existing.IsActive)                 { existing.IsActive = true;           changed = true; }
             if (!existing.EmailConfirmed)           { existing.EmailConfirmed = true;     changed = true; }
             if (string.IsNullOrEmpty(existing.Username)) { existing.Username = adminUsername; changed = true; }
@@ -65,7 +66,7 @@ public static class DbSeeder
             Email            = adminEmail,
             PasswordHash     = PasswordHasher.Hash(adminPassword),
             RegistrationDate = DateTime.UtcNow,
-            Role             = "Admin",
+            Role             = UserRoles.Admin,
             IsActive         = true,
             EmailConfirmed   = true
         };
@@ -112,7 +113,7 @@ public static class DbSeeder
                 UserId          = adminUserId,
                 TaxYear         = year,
                 CountryCode     = "PL",
-                Status          = year % 2 == 0 ? "Submitted" : "Draft",
+                Status          = year % 2 == 0 ? DeclarationStatuses.Submitted : DeclarationStatuses.Draft,
                 CreatedAtUtc    = DateTime.UtcNow.AddDays(-(2025 - year) * 10),
                 UpdatedAtUtc    = DateTime.UtcNow.AddDays(-(2025 - year) * 9),
                 SubmittedAtUtc  = year % 2 == 0 ? DateTime.UtcNow.AddDays(-(2025 - year) * 8) : null

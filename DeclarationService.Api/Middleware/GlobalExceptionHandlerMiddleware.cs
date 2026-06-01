@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using DeclarationService.Domain.Exceptions;
 
 namespace DeclarationService.Api.Middleware;
 
@@ -12,7 +13,7 @@ public class GlobalExceptionHandlerMiddleware
         RequestDelegate next,
         ILogger<GlobalExceptionHandlerMiddleware> logger)
     {
-        _next = next;
+        _next   = next;
         _logger = logger;
     }
 
@@ -32,35 +33,27 @@ public class GlobalExceptionHandlerMiddleware
 
     private static Task HandleExceptionAsync(HttpContext context, Exception exception)
     {
-        HttpStatusCode code;
-        string userMessage;
-
-        switch (exception)
+        var (code, message) = exception switch
         {
-            case InvalidOperationException:
-                code = HttpStatusCode.BadRequest;
-                // Business-logic messages are intentionally user-facing.
-                userMessage = exception.Message;
-                break;
-            case ArgumentException:
-                code = HttpStatusCode.BadRequest;
-                userMessage = exception.Message;
-                break;
-            case UnauthorizedAccessException:
-                code = HttpStatusCode.Forbidden;
-                userMessage = "Доступ заборонено";
-                break;
-            default:
-                // Never expose internal details for unexpected failures.
-                code = HttpStatusCode.InternalServerError;
-                userMessage = "Виникла внутрішня помилка сервера. Будь ласка, спробуйте пізніше.";
-                break;
-        }
+            NotFoundException =>
+                (HttpStatusCode.NotFound, exception.Message),
 
-        var result = JsonSerializer.Serialize(new { error = userMessage });
-        context.Response.ContentType = "application/json";
-        context.Response.StatusCode = (int)code;
-        return context.Response.WriteAsync(result);
+            // Business-logic errors: message is intentionally user-facing.
+            InvalidOperationException or ArgumentException =>
+                (HttpStatusCode.BadRequest, exception.Message),
+
+            UnauthorizedAccessException =>
+                (HttpStatusCode.Forbidden, "Access denied."),
+
+            // Never expose internal details for unexpected failures.
+            _ =>
+                (HttpStatusCode.InternalServerError,
+                 "An internal server error occurred. Please try again later.")
+        };
+
+        var body = JsonSerializer.Serialize(new { error = message });
+        context.Response.ContentType  = "application/json";
+        context.Response.StatusCode   = (int)code;
+        return context.Response.WriteAsync(body);
     }
 }
-
