@@ -50,6 +50,7 @@ public class TaxProfile
     public bool FopVatRegistered { get; set; }
     public decimal? FopUscActual { get; set; }
     public UkraineAssetsInfo? UkraineAssets { get; set; }
+    public UkraineInheritanceInfo? UkraineInheritance { get; set; }
 
     public List<IncomeItem> Incomes { get; set; } = new();
     public TaxDeductions Deductions { get; set; } = new();
@@ -229,6 +230,20 @@ public class PensionInfo
 public class UkraineAssetsInfo
 {
     public List<SoldAssetDetail> SoldAssetsDetails { get; set; } = new();
+}
+
+public class UkraineInheritanceInfo
+{
+    public List<UkraineInheritanceItem> Items { get; set; } = new();
+}
+
+public class UkraineInheritanceItem
+{
+    // FIRST_DEGREE → 0% | OTHER_RESIDENT → 5% | NON_RESIDENT → 18%
+    public string RelationshipType { get; set; } = "FIRST_DEGREE";
+    public decimal Amount { get; set; }
+    public string Currency { get; set; } = "UAH";
+    public decimal TaxAlreadyPaid { get; set; }
 }
 
 public class SoldAssetDetail

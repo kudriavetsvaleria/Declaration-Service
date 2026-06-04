@@ -77,6 +77,7 @@ public class UkraineCalculator : ICountryTaxCalculator
         decimal totalIncomeUAH = 0m, taxPaidUAH = 0m, autoEmployerWithheld = 0m;
         decimal standardBaseUAH = 0m, dividendBaseUAH = 0m, interestBaseUAH = 0m, propertySaleBaseUAH = 0m;
         decimal dividendTaxUAH = 0m, interestTaxUAH = 0m, propertySaleTaxUAH = 0m;
+        decimal employmentBaseUAH = 0m; // ст. 166.4: база для пожертв/освіти/добровільних — тільки зарплата
 
         foreach (var income in profile.Incomes)
         {
@@ -106,6 +107,10 @@ public class UkraineCalculator : ICountryTaxCalculator
 
             if (StandardCategories.Contains(income.Category))
                 standardBaseUAH += amountUAH;
+
+            // ст. 166.4: для розрахунку бази пожертв/знижок — тільки зарплата
+            if (income.Category == "EMPLOYMENT")
+                employmentBaseUAH += amountUAH;
 
             if (income.Category == "DIVIDEND")
             {
@@ -371,15 +376,58 @@ public class UkraineCalculator : ICountryTaxCalculator
             propertySaleTaxUAH += CalculatePropertySalePit(propertySaleBaseUAH, 1);
         }
 
-        var deductions    = CalculateDeductions(profile, standardBaseUAH);
+        // ── Спадщина та подарунки (ст. 174 ПКУ) ─────────────────────────────
+        var inheritancePitUAH      = 0m;
+        var inheritanceMilitaryUAH = 0m;
+        var inheritanceTaxPaidUAH  = 0m;
+        if (profile.UkraineInheritance?.Items?.Count > 0)
+        {
+            foreach (var item in profile.UkraineInheritance.Items)
+            {
+                var amountUAH = item.Amount * GetRate(item.Currency, exchangeRates);
+                var pitRate = item.RelationshipType switch
+                {
+                    "NON_RESIDENT"   => StandardPit,   // 18%
+                    "OTHER_RESIDENT" => 0.05m,         // 5%
+                    _                => 0m             // FIRST_DEGREE → 0%
+                };
+                var mlRate = item.RelationshipType == "FIRST_DEGREE" ? 0m : militaryRate;
+                inheritancePitUAH      += amountUAH * pitRate;
+                inheritanceMilitaryUAH += amountUAH * mlRate;
+                inheritanceTaxPaidUAH  += Math.Max(0m, item.TaxAlreadyPaid) * GetRate(item.Currency, exchangeRates);
+            }
+
+            if (inheritancePitUAH + inheritanceMilitaryUAH > 0m)
+                breakdown.Add(new CalculationBreakdownItem
+                {
+                    Section = "tax",
+                    Label   = "Податок на спадщину/подарунки (ст. 174 ПКУ)",
+                    Amount  = inheritancePitUAH + inheritanceMilitaryUAH,
+                    Currency = "UAH",
+                    Note = $"ПДФО: {inheritancePitUAH:F2} грн + ВЗ: {inheritanceMilitaryUAH:F2} грн."
+                });
+            if (inheritanceTaxPaidUAH > 0m)
+            {
+                taxPaidUAH += inheritanceTaxPaidUAH;
+                breakdown.Add(new CalculationBreakdownItem
+                {
+                    Section = "payment",
+                    Label   = "Сплачено нотаріусом (утримано при оформленні спадщини)",
+                    Amount  = inheritanceTaxPaidUAH,
+                    Currency = "UAH"
+                });
+            }
+        }
+
+        var deductions    = CalculateDeductions(profile, standardBaseUAH, employmentBaseUAH);
         var appliedDeduction = Math.Min(standardBaseUAH, deductions.Total);
         var taxableStandardUAH = Math.Max(0m, standardBaseUAH - appliedDeduction);
 
         var standardPitUAH = taxableStandardUAH * StandardPit;
-        var totalPitUAH    = standardPitUAH + dividendTaxUAH + interestTaxUAH + propertySaleTaxUAH;
+        var totalPitUAH    = standardPitUAH + dividendTaxUAH + interestTaxUAH + propertySaleTaxUAH + inheritancePitUAH;
 
         var militaryTaxBase = taxableStandardUAH + dividendBaseUAH + interestBaseUAH + propertySaleBaseUAH;
-        var militaryLevyUAH = militaryTaxBase * militaryRate;
+        var militaryLevyUAH = militaryTaxBase * militaryRate + inheritanceMilitaryUAH;
 
         breakdown.Add(new CalculationBreakdownItem
         {
@@ -474,16 +522,19 @@ public class UkraineCalculator : ICountryTaxCalculator
     }
 
     private static (decimal Disability, decimal Education, decimal Voluntary, decimal Donations, decimal Total)
-        CalculateDeductions(TaxProfile profile, decimal taxableIncome)
+        CalculateDeductions(TaxProfile profile, decimal taxableIncome, decimal employmentIncomeUAH = 0m)
     {
+        // ст. 166.3.2 ПКУ: ліміт 4% — база ТІЛЬКИ зарплатний дохід (ст. 166.4 ПКУ)
+        var donationsBase = Math.Max(0m, employmentIncomeUAH > 0 ? employmentIncomeUAH : taxableIncome);
         var donations = Math.Min(
             profile.Deductions.Donations.Sum(d => Math.Max(0m, d.Amount)),
-            Math.Max(0m, taxableIncome) * DonationCapRatio);
+            donationsBase * DonationCapRatio);
 
         var education = profile.Deductions.Education.Expenses
             .Sum(e => Math.Max(0m, e.Amount));
-        // Ukraine education cap = 100% of taxable income
-        education = Math.Min(education, Math.Max(0m, taxableIncome));
+        // ст. 166.3.3 ПКУ: ліміт — тільки зарплатна база
+        var educationBase = Math.Max(0m, employmentIncomeUAH > 0 ? employmentIncomeUAH : taxableIncome);
+        education = Math.Min(education, educationBase);
 
         // ст. 166.3.5 ПКУ: cap = 1.4 × прожитковий мінімум per month per insurance contract.
         // Living wage: 3,028 UAH (2024); 3,226 UAH (2025+).
@@ -498,7 +549,16 @@ public class UkraineCalculator : ICountryTaxCalculator
         if (profile.Deductions.HasDisability && (profile.Deductions.DisabilityPercentage ?? 0) >= 50)
             disability = DisabilityDeduction;
 
-        var total = donations + education + voluntary + disability;
+        // ст. 166.3.1 ПКУ: відсотки за іпотечним кредитом на основне місце проживання.
+        var mortgage = 0m;
+        if (profile.Deductions.MortgageInterest.HasMortgage &&
+            profile.Deductions.MortgageInterest.PropertyType == "PRIMARY" &&
+            profile.Deductions.MortgageInterest.InterestPaid > 0)
+        {
+            mortgage = Math.Max(0m, profile.Deductions.MortgageInterest.InterestPaid);
+        }
+
+        var total = donations + education + voluntary + disability + mortgage;
         return (disability, education, voluntary, donations, total);
     }
 
