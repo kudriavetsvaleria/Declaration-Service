@@ -92,40 +92,6 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
                     b.ToTable("Declarations", (string)null);
                 });
 
-            modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.EmailVerificationTokenEntity", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTime>("CreatedAtUtc")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
-                        .HasDefaultValueSql("NOW()");
-
-                    b.Property<DateTime>("ExpiresAtUtc")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("Token")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)");
-
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("uuid");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("Token")
-                        .IsUnique()
-                        .HasDatabaseName("IX_EmailVerificationTokens_Token");
-
-                    b.HasIndex("UserId")
-                        .HasDatabaseName("IX_EmailVerificationTokens_UserId");
-
-                    b.ToTable("EmailVerificationTokens", (string)null);
-                });
-
             modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.LanguagePreferenceEntity", b =>
                 {
                     b.Property<Guid>("LanguageId")
@@ -157,40 +123,6 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("IX_LanguagePreferences_UserId_IsDefault");
 
                     b.ToTable("LanguagePreferences", (string)null);
-                });
-
-            modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.PasswordResetTokenEntity", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTime>("CreatedAtUtc")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
-                        .HasDefaultValueSql("NOW()");
-
-                    b.Property<DateTime>("ExpiresAtUtc")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("Token")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)");
-
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("uuid");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("Token")
-                        .IsUnique()
-                        .HasDatabaseName("IX_PasswordResetTokens_Token");
-
-                    b.HasIndex("UserId")
-                        .HasDatabaseName("IX_PasswordResetTokens_UserId");
-
-                    b.ToTable("PasswordResetTokens", (string)null);
                 });
 
             modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.RefreshTokenEntity", b =>
@@ -322,18 +254,6 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
                     b.ToTable("Users", (string)null);
                 });
 
-            modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.EmailVerificationTokenEntity", b =>
-                {
-                    b.HasOne("DeclarationService.Infrastructure.Persistence.Entities.UserEntity", "User")
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired()
-                        .HasConstraintName("FK_EmailVerificationTokens_Users");
-
-                    b.Navigation("User");
-                });
-
             modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.LanguagePreferenceEntity", b =>
                 {
                     b.HasOne("DeclarationService.Infrastructure.Persistence.Entities.UserEntity", "User")
@@ -342,18 +262,6 @@ namespace DeclarationService.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("FK_LanguagePreferences_Users");
-
-                    b.Navigation("User");
-                });
-
-            modelBuilder.Entity("DeclarationService.Infrastructure.Persistence.Entities.PasswordResetTokenEntity", b =>
-                {
-                    b.HasOne("DeclarationService.Infrastructure.Persistence.Entities.UserEntity", "User")
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired()
-                        .HasConstraintName("FK_PasswordResetTokens_Users");
 
                     b.Navigation("User");
                 });

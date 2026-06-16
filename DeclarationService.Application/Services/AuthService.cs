@@ -1,5 +1,4 @@
 using System.Security.Claims;
-using System.Security.Cryptography;
 using System.Text;
 using DeclarationService.Application.Abstractions;
 using DeclarationService.Application.Auth;
@@ -16,33 +15,22 @@ public class AuthService : IAuthService
 {
     private readonly IUserRepository _userRepository;
     private readonly IRefreshTokenRepository _refreshTokenRepository;
-    private readonly IEmailVerificationTokenRepository _emailVerificationTokenRepository;
-    private readonly IPasswordResetTokenRepository _passwordResetTokenRepository;
-    private readonly IEmailService _emailService;
     private readonly JwtOptions _jwt;
     private readonly IHttpClientFactory _httpClientFactory;
 
-    private static readonly TimeSpan AccessTokenLifetime              = TimeSpan.FromMinutes(15);
-    private static readonly TimeSpan RefreshTokenLifetime             = TimeSpan.FromDays(7);
-    private static readonly TimeSpan EmailVerificationTokenLifetime   = TimeSpan.FromHours(24);
-    private static readonly TimeSpan PasswordResetTokenLifetime       = TimeSpan.FromHours(1);
+    private static readonly TimeSpan AccessTokenLifetime  = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(7);
 
     public AuthService(
         IUserRepository userRepository,
         IRefreshTokenRepository refreshTokenRepository,
-        IEmailVerificationTokenRepository emailVerificationTokenRepository,
-        IPasswordResetTokenRepository passwordResetTokenRepository,
-        IEmailService emailService,
         IOptions<JwtOptions> jwtOptions,
         IHttpClientFactory httpClientFactory)
     {
-        _userRepository                   = userRepository;
-        _refreshTokenRepository           = refreshTokenRepository;
-        _emailVerificationTokenRepository = emailVerificationTokenRepository;
-        _passwordResetTokenRepository     = passwordResetTokenRepository;
-        _emailService                     = emailService;
-        _jwt                              = jwtOptions.Value;
-        _httpClientFactory                = httpClientFactory;
+        _userRepository         = userRepository;
+        _refreshTokenRepository = refreshTokenRepository;
+        _jwt                    = jwtOptions.Value;
+        _httpClientFactory      = httpClientFactory;
     }
 
     // ── Auth operations ───────────────────────────────────────────────────────
@@ -65,7 +53,7 @@ public class AuthService : IAuthService
             LastName         = lastName,
             RegistrationDate = DateTime.UtcNow,
             IsActive         = true,
-            EmailConfirmed   = false
+            EmailConfirmed   = true
         };
 
         await _userRepository.AddAsync(user, ct);
@@ -185,107 +173,6 @@ public class AuthService : IAuthService
         return true;
     }
 
-    // ── Email verification ────────────────────────────────────────────────────
-
-    public async Task SendVerificationEmailAsync(Guid userId, CancellationToken ct)
-    {
-        var user = await _userRepository.GetByIdAsync(userId, ct);
-        if (user is null || user.EmailConfirmed || user.Email is null)
-            return;
-
-        await _emailVerificationTokenRepository.DeleteByUserIdAsync(userId, ct);
-
-        var token = new Domain.Entities.EmailVerificationToken
-        {
-            UserId       = userId,
-            Token        = GenerateSecureToken(),
-            ExpiresAtUtc = DateTime.UtcNow.Add(EmailVerificationTokenLifetime)
-        };
-        await _emailVerificationTokenRepository.AddAsync(token, ct);
-
-        await _emailService.SendVerificationEmailAsync(
-            user.Email, $"{user.FirstName} {user.LastName}", token.Token, ct);
-    }
-
-    public async Task<bool> VerifyEmailByTokenAsync(string token, CancellationToken ct)
-    {
-        var record = await _emailVerificationTokenRepository.GetByTokenAsync(token, ct);
-        if (record is null || record.ExpiresAtUtc < DateTime.UtcNow)
-            return false;
-
-        var user = await _userRepository.GetByIdAsync(record.UserId, ct);
-        if (user is null)
-            return false;
-
-        user.EmailConfirmed = true;
-        await _userRepository.UpdateAsync(user, ct);
-        await _emailVerificationTokenRepository.DeleteByUserIdAsync(record.UserId, ct);
-        return true;
-    }
-
-    // ── Password reset ────────────────────────────────────────────────────────
-
-    public async Task<bool> ForgotPasswordAsync(string email, CancellationToken ct)
-    {
-        var user = await _userRepository.GetByEmailAsync(email, ct);
-        if (user is null)
-            return true; // Silently succeed to prevent email enumeration.
-
-        await _passwordResetTokenRepository.DeleteByUserIdAsync(user.UserId, ct);
-
-        var token = new Domain.Entities.PasswordResetToken
-        {
-            UserId       = user.UserId,
-            Token        = GenerateSecureToken(),
-            ExpiresAtUtc = DateTime.UtcNow.Add(PasswordResetTokenLifetime)
-        };
-        await _passwordResetTokenRepository.AddAsync(token, ct);
-
-        if (user.Email is not null)
-        {
-            try
-            {
-                await _emailService.SendPasswordResetEmailAsync(
-                    user.Email, $"{user.FirstName} {user.LastName}", token.Token, ct);
-            }
-            catch
-            {
-                // Email delivery failure must not reveal whether the account exists.
-            }
-        }
-
-        return true;
-    }
-
-    public async Task<bool> ResetPasswordAsync(string token, string newPassword, CancellationToken ct)
-    {
-        var record = await _passwordResetTokenRepository.GetByTokenAsync(token, ct);
-        if (record is null || record.ExpiresAtUtc < DateTime.UtcNow)
-            return false;
-
-        var user = await _userRepository.GetByIdAsync(record.UserId, ct);
-        if (user is null)
-            return false;
-
-        user.PasswordHash = PasswordHasher.Hash(newPassword);
-        await _userRepository.UpdateAsync(user, ct);
-        await _passwordResetTokenRepository.DeleteByUserIdAsync(record.UserId, ct);
-        return true;
-    }
-
-    // ── Admin operations ──────────────────────────────────────────────────────
-
-    public async Task<bool> ConfirmEmailAsync(string email, CancellationToken ct)
-    {
-        var user = await _userRepository.GetByEmailAsync(email, ct);
-        if (user is null)
-            return false;
-
-        user.EmailConfirmed = true;
-        await _userRepository.UpdateAsync(user, ct);
-        return true;
-    }
-
     // ── Private helpers ───────────────────────────────────────────────────────
 
     /// <summary>
@@ -377,10 +264,4 @@ public class AuthService : IAuthService
         LastLoginAtUtc: user.LastLoginAtUtc
     );
 
-    private static string GenerateSecureToken()
-    {
-        Span<byte> bytes = stackalloc byte[32];
-        RandomNumberGenerator.Fill(bytes);
-        return Convert.ToHexString(bytes).ToLowerInvariant();
-    }
 }

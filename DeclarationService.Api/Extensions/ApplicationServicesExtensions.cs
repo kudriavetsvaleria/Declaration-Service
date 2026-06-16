@@ -3,8 +3,6 @@ using DeclarationService.Application.Services;
 using DeclarationService.Application.Tax;
 using DeclarationService.Application.Tax.Calculators;
 using DeclarationService.Infrastructure.ExchangeRates;
-using DeclarationService.Infrastructure.Services;
-using Resend;
 using AppServices = DeclarationService.Application.Services;
 
 namespace DeclarationService.Api.Extensions;
@@ -32,16 +30,6 @@ internal static class ApplicationServicesExtensions
         {
             c.Timeout = TimeSpan.FromSeconds(15);
         });
-
-        // Email (Resend)
-        services.AddOptions();
-        services.AddHttpClient<ResendClient>();
-        services.Configure<ResendClientOptions>(o =>
-        {
-            o.ApiToken = configuration["Resend:ApiToken"] ?? string.Empty;
-        });
-        services.AddTransient<IResend, ResendClient>();
-        services.AddScoped<IEmailService, ResendEmailService>();
 
         // Tax engine — safe as Singleton because ExchangeRateService uses IHttpClientFactory
         services.AddMemoryCache();

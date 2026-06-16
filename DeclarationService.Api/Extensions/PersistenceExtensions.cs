@@ -18,8 +18,6 @@ internal static class PersistenceExtensions
         services.AddScoped<IDeclarationRepository,             EfDeclarationRepository>();
         services.AddScoped<IRefreshTokenRepository,            EfRefreshTokenRepository>();
         services.AddScoped<ILanguagePreferenceRepository,      EfLanguagePreferenceRepository>();
-        services.AddScoped<IEmailVerificationTokenRepository,  EfEmailVerificationTokenRepository>();
-        services.AddScoped<IPasswordResetTokenRepository,      EfPasswordResetTokenRepository>();
 
         return services;
     }

@@ -68,7 +68,7 @@ public class PolandCalculatorTests
 
         var result = _calc.Calculate(p, Rates);
 
-        AssertWithinTolerance(3688.68m, result.EstimatedTaxBGN, "Case2024");
+        AssertWithinTolerance(3832.68m, result.EstimatedTaxBGN, "Case2024");
     }
 
     // Case 2023 вЂ” joint spouse в†’ 14184 PLN

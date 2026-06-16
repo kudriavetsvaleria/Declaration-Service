@@ -33,6 +33,19 @@ public class BulgariaCalculator : ICountryTaxCalculator
     private const int DefaultMinMonthlyIncome = 933;
     private const int DefaultMaxMonthlyIncome = 3750;
 
+    // Art. 48 ал. 2 ЗДДФЛ — ET (Едноличен търговец) flat PIT rate (15%).
+    // Distinct from the general 10% rate that applies to Свободна практика and all other income.
+    private const decimal EtTaxRate = 0.15m;
+
+    // Art. 29 ал. 1 т. 3 ЗДДФЛ — normative expense deduction for liberal professions
+    // (свободна практика, freelance, royalties): 25% of gross income.
+    private const decimal SvobodnaNormativeExpensePct = 0.25m;
+
+    // ТЗПБ — задължителна застраховка "Трудова злополука и професионална болест" (КСО чл. 12).
+    // Paid by self-insured persons at a rate announced annually by the Council of Ministers.
+    // Average rate for most activity groups: ~0.7% of insurable income.
+    private const decimal AccidentInsuranceRate = 0.007m;
+
     // Art. 38а ЗДДФЛ (in force since 01.01.2020):
     // Bank-deposit interest in licensed EU/EEA credit institutions → 8% final withholding tax.
     // Withheld at source by the bank; NOT included in the annual tax return.
@@ -96,6 +109,11 @@ public class BulgariaCalculator : ICountryTaxCalculator
 
     public TaxCalculationResult Calculate(TaxProfile profile, Dictionary<string, decimal> exchangeRates)
     {
+        // Self-employed persons (Свободна практика / ET) have a distinct tax path:
+        // revenue declared via SelfEmployedRevenue, not via the Incomes list.
+        var status = profile.SelfEmployedStatus ?? "";
+        if (status is "SVOBODNA_PRAKTIKA" or "ET_BG")
+            return CalculateSelfEmployed(profile, exchangeRates);
         var breakdown      = new List<CalculationBreakdownItem>();
         var currencyBreakdown = new Dictionary<string, decimal>();
         var yearFraction   = GetResidenceFraction(profile, profile.ResidencePeriods.FirstOrDefault()?.Country ?? "BG");
@@ -113,6 +131,7 @@ public class BulgariaCalculator : ICountryTaxCalculator
         decimal otherInterestBGN     = 0m;  // 10% regular PIT
         decimal rentIncomeBGN        = 0m;
         decimal propertySaleIncomeBGN= 0m;
+        int residentialOtherExemptCount = 0; // tracks up to 2 RESIDENTIAL_OTHER exemptions (Art. 13 §1 т.2)
 
         // ── Process each income item ───────────────────────────────────────────
         foreach (var income in profile.Incomes)
@@ -130,15 +149,19 @@ public class BulgariaCalculator : ICountryTaxCalculator
                 var pitPaid  = income.PitPaid == true;
                 var esvPaid  = income.EsvPaid == true;
 
-                // Net-to-Gross for EMPLOYMENT: use EMPLOYEE-side rates (КСО чл.6 + ЗЗО чл.40).
-                // Employee withheld: 12.98% social + 10% PIT.
-                // Do NOT use self-insured rates (19.8% + 8%) — those are for самоосигуряващи се лица only.
+                // Net-to-Gross for EMPLOYMENT (КСО чл.6 + ЗЗО чл.40 + ЗДДФЛ чл.42).
+                // Bulgarian PIT is calculated on GROSS minus employee social contributions
+                // (not on full gross), so the deductions are NOT independent:
+                //   social = gross × 12.98%
+                //   PIT    = (gross − social) × 10% = gross × (1 − 0.1298) × 0.10 = gross × 0.08702
+                //   net    = gross × (1 − 0.1298) × (1 − 0.10) = gross × 0.78318
+                // → gross = net / ((1 − EmployeeSocialRate) × (1 − TaxRate))
                 grossBGN = (pitPaid, esvPaid) switch
                 {
-                    (true, true)   => netBGN / (1m - TaxRate - EmployeeSocialRate),
-                    (true, false)  => netBGN / (1m - TaxRate),
-                    (false, true)  => netBGN / (1m - EmployeeSocialRate),
-                    (false, false) => netBGN   // entered as gross
+                    (true, true)   => netBGN / ((1m - EmployeeSocialRate) * (1m - TaxRate)),
+                    (true, false)  => netBGN / (1m - TaxRate),          // only PIT withheld
+                    (false, true)  => netBGN / (1m - EmployeeSocialRate), // only social withheld
+                    (false, false) => netBGN                              // entered as gross
                 };
 
                 // Credit withheld PIT
@@ -181,9 +204,25 @@ public class BulgariaCalculator : ICountryTaxCalculator
                     rentIncomeBGN += grossBGN;
                     break;
                 case "PROPERTY_SALE":
-                    // Determine if exempt (Art. 13 para 1 pt 1/2 ЗДДФЛ)
-                    if (!IsPropertySaleExempt(income, breakdown))
-                        propertySaleIncomeBGN += grossBGN;
+                    // Determine if exempt (Art. 13 para 1 pt 1/2 ЗДДФЛ).
+                    // Tax base = sale price − acquisition cost (Art. 33 ал. 1 ЗДДФЛ).
+                    // If purchase price is unknown, the full sale amount is taxed (conservative).
+                    if (!IsPropertySaleExempt(income, breakdown, ref residentialOtherExemptCount))
+                    {
+                        var purchaseBGN = (income.PropertyPurchasePrice ?? 0m) * rate;
+                        var gainBGN     = Math.Max(0m, grossBGN - purchaseBGN);
+                        propertySaleIncomeBGN += gainBGN;
+                        if (purchaseBGN > 0m)
+                            breakdown.Add(new CalculationBreakdownItem
+                            {
+                                Section  = "deduction",
+                                Label    = "Придобивна стойност на имота (Art. 33 ал. 1 ЗДДФЛ)",
+                                Base     = grossBGN,
+                                Amount   = purchaseBGN,
+                                Currency = "BGN",
+                                Note     = $"База за данъка: {gainBGN:F2} BGN (продажна цена − придобивна стойност)."
+                            });
+                    }
                     break;
                 case "EMPLOYMENT":
                 case "PENSION":
@@ -440,6 +479,201 @@ public class BulgariaCalculator : ICountryTaxCalculator
         };
     }
 
+    // ── Self-employed path (Свободна практика / ET_BG) ───────────────────────
+    /// <summary>
+    /// Separate calculation path for self-insured persons who declare income via
+    /// SelfEmployedRevenue (wizard step selfemployed_financials).
+    /// <para>
+    /// Свободна практика (Art. 29 ал. 1 т. 3 ЗДДФЛ): 25% normative expense deduction, 10% PIT.
+    /// ET (Art. 48 ал. 2 ЗДДФЛ): 25% normative expense deduction (or actual), 15% PIT.
+    /// Social contributions (ДОО+ДЗПО+НЗОК) on declared monthly base clamped to legal thresholds.
+    /// </para>
+    /// </summary>
+    private TaxCalculationResult CalculateSelfEmployed(
+        TaxProfile profile, Dictionary<string, decimal> exchangeRates)
+    {
+        var breakdown      = new List<CalculationBreakdownItem>();
+        var (minMonthly, maxMonthly) = GetInsurableThresholds(profile.TaxYear);
+        var isET           = profile.SelfEmployedStatus == "ET_BG";
+        var pitRate        = isET ? EtTaxRate : TaxRate;
+        var statusLabel    = isET ? "ЕТ (Едноличен търговец)" : "Свободна практика";
+
+        // Revenue → BGN
+        var seRate         = GetRate(profile.SelfEmployedCurrency, exchangeRates);
+        var grossRevenueBGN= (profile.SelfEmployedRevenue ?? 0m) * seRate;
+
+        // Expense deduction: standard 25% (Art. 29) or actual documented expenses, whichever is lower
+        decimal expensesBGN;
+        if (profile.SelfEmployedUseStandardExpenses)
+            expensesBGN = grossRevenueBGN * SvobodnaNormativeExpensePct;
+        else
+            expensesBGN = Math.Min(
+                (profile.SelfEmployedExpenses ?? 0m) * seRate,
+                grossRevenueBGN);
+
+        var taxBaseBGN = Math.Max(0m, grossRevenueBGN - expensesBGN);
+
+        breakdown.Add(new CalculationBreakdownItem
+        {
+            Section  = "income",
+            Label    = $"{statusLabel}: валовий дохід",
+            Amount   = grossRevenueBGN,
+            Currency = "BGN",
+            Note     = profile.SelfEmployedCurrency is not null and not "BGN"
+                ? $"Перераховано з {profile.SelfEmployedCurrency} за курсом {seRate:F5}"
+                : null
+        });
+        breakdown.Add(new CalculationBreakdownItem
+        {
+            Section  = "deduction",
+            Label    = $"Нормативен разход ({(profile.SelfEmployedUseStandardExpenses ? "25% стандарт Art. 29 ЗДДФЛ" : "фактичні витрати")})",
+            Base     = grossRevenueBGN,
+            Rate     = profile.SelfEmployedUseStandardExpenses ? SvobodnaNormativeExpensePct : null,
+            Amount   = expensesBGN,
+            Currency = "BGN"
+        });
+
+        // Social contributions — on declared monthly insurable income clamped to legal thresholds.
+        // Self-insured persons may choose any monthly base between min and max.
+        // We approximate it as taxBaseBGN / 12 (full-year assumption).
+        var monthlyAvg       = taxBaseBGN / 12m;
+        var insurableMonthly = Math.Max(minMonthly, Math.Min(maxMonthly, monthlyAvg));
+        var annualInsurable  = insurableMonthly * 12m;
+
+        var pensionContrib   = annualInsurable * PensionRate;
+        var healthContrib    = annualInsurable * HealthInsuranceRate;
+        var accidentContrib  = annualInsurable * AccidentInsuranceRate;
+
+        // Credit already-paid advance social contributions (split by weight: 71% pension / 26% health / 3% accident)
+        var paid        = profile.SocialInsurance?.ContributionsPaidInBG ?? 0m;
+        pensionContrib  = Math.Max(0m, pensionContrib  - paid * 0.71m);
+        healthContrib   = Math.Max(0m, healthContrib   - paid * 0.26m);
+        accidentContrib = Math.Max(0m, accidentContrib - paid * 0.03m);
+
+        breakdown.Add(new CalculationBreakdownItem
+        {
+            Section  = "social",
+            Label    = "ДОО + ДЗПО (пенсійне страхування) — 19.8%",
+            Base     = annualInsurable,
+            Rate     = PensionRate,
+            Amount   = pensionContrib,
+            Currency = "BGN",
+            Note     = $"19.8% від осигурителния доход ({minMonthly}–{maxMonthly} BGN/мес)."
+        });
+        breakdown.Add(new CalculationBreakdownItem
+        {
+            Section  = "social",
+            Label    = "НЗОК (здравно осигуряване) — 8%",
+            Base     = annualInsurable,
+            Rate     = HealthInsuranceRate,
+            Amount   = healthContrib,
+            Currency = "BGN",
+            Note     = "8% (Art. 40 ЗЗО)."
+        });
+        breakdown.Add(new CalculationBreakdownItem
+        {
+            Section  = "social",
+            Label    = "ТЗПБ (злополука и болест) — ~0.7%",
+            Base     = annualInsurable,
+            Rate     = AccidentInsuranceRate,
+            Amount   = accidentContrib,
+            Currency = "BGN",
+            Note     = "КСО чл. 12 — задължителна застраховка за самоосигуряващи се лица."
+        });
+
+        // Personal deductions (Art. 18, 22б, 22в, 22г, 19 ЗДДФЛ) are available to self-employed
+        // persons on the taxable base AFTER the normative expense deduction.
+        // The 50% combined deduction cap applies here too (Art. 22 ЗДДФЛ).
+        var deductions       = CalculateDeductions(profile, taxBaseBGN);
+        var maxDeduction     = taxBaseBGN * 0.50m;
+        var appliedDeduction = Math.Min(deductions.Total, maxDeduction);
+        var taxableAfterDeductions = Math.Max(0m, taxBaseBGN - appliedDeduction);
+
+        if (appliedDeduction > 0m)
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "deduction",
+                Label    = "Особисті данъчни облекчения (деца, інвалідність, ипотека та ін.)",
+                Base     = taxBaseBGN,
+                Amount   = appliedDeduction,
+                Currency = "BGN",
+                Note     = $"Ліміт 50% від бази = {maxDeduction:F2} BGN (Art. 22 ЗДДФЛ)."
+            });
+
+        // PIT is calculated on (taxBase after normative expenses) minus (personal deductions).
+        // Social contributions are NOT deducted from the PIT base for Свободна практика / ET.
+        var regularTax = taxableAfterDeductions * pitRate;
+
+        // Credit advance PIT payments (авансов данък, чл. 67а ЗДДФЛ)
+        var advanceTaxPaid = profile.SocialInsurance?.AdvanceTaxPaidBG ?? 0m;
+
+        breakdown.Add(new CalculationBreakdownItem
+        {
+            Section  = "tax",
+            Label    = $"ПДФО {statusLabel} (Art. 48 ЗДДФЛ) — {pitRate * 100:F0}%",
+            Base     = taxableAfterDeductions,
+            Rate     = pitRate,
+            Amount   = regularTax,
+            Currency = "BGN"
+        });
+
+        if (advanceTaxPaid > 0m)
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "payment",
+                Label    = "Авансов данък (чл. 67а ЗДДФЛ) — вже сплачено",
+                Amount   = advanceTaxPaid,
+                Currency = "BGN"
+            });
+
+        var estimatedTax  = regularTax;
+        var remaining     = estimatedTax - advanceTaxPaid;
+        var overpayment   = remaining < 0m ? Math.Abs(remaining) : 0m;
+        var remainingTax  = Math.Max(0m, remaining);
+        var finalTaxDue   = remainingTax + pensionContrib + healthContrib + accidentContrib;
+
+        breakdown.Add(new CalculationBreakdownItem
+        {
+            Section  = "summary",
+            Label    = "Залишок до сплати (ПДФО + соціальні)",
+            Amount   = finalTaxDue,
+            Currency = "BGN",
+            Note     = overpayment > 0m ? $"Преплата ПДФО: {overpayment:F2} BGN" : null
+        });
+
+        return new TaxCalculationResult
+        {
+            CountryCode            = "BG",
+            Currency               = "BGN",
+            TotalIncomeBGN         = grossRevenueBGN,
+            SocialSecurityBGN      = pensionContrib + accidentContrib,
+            HealthInsuranceBGN     = healthContrib,
+            TotalTaxableIncomeBGN  = taxableAfterDeductions,
+            EstimatedTaxBGN        = estimatedTax,
+            TaxPaidBGN             = advanceTaxPaid,
+            RemainingTaxBGN        = remainingTax,
+            Overpayment            = overpayment,
+            CurrencyBreakdown      = new Dictionary<string, decimal>
+            {
+                [profile.SelfEmployedCurrency ?? "BGN"] = profile.SelfEmployedRevenue ?? 0m
+            },
+            Deductions             = new DeductionsBreakdown
+            {
+                Children   = deductions.Children,
+                Disability = deductions.Disability,
+                Mortgage   = deductions.Mortgage,
+                Education  = deductions.Education,
+                Voluntary  = deductions.Voluntary,
+                Donations  = deductions.Donations,
+                Renovation = deductions.Renovation,
+                Total      = appliedDeduction + expensesBGN  // normative expense + personal deductions
+            },
+            FinalTaxDue            = finalTaxDue,
+            CalculationConfidence  = new CalculationConfidenceResult { Level = "HIGH" },
+            Breakdown              = breakdown
+        };
+    }
+
     // ── Property sale exemption (Art. 13 para 1 pts 1–2 ЗДДФЛ) ───────────────
     /// <summary>
     /// Returns true if the property sale is exempt from BG income tax.
@@ -447,7 +681,11 @@ public class BulgariaCalculator : ICountryTaxCalculator
     /// Art. 13 §1 т.2 ЗДДФЛ: до ДВА жилищни имота — звільнено при притежаване > 5 г.
     /// Всі інші (commercial, land) — НЕ звільнені.
     /// </summary>
-    private static bool IsPropertySaleExempt(IncomeItem income, List<CalculationBreakdownItem> breakdown)
+    // Tracks RESIDENTIAL_OTHER exemptions granted within a single calculation pass.
+    // Art. 13 §1 т.2 allows up to 2 other residential properties (beyond primary) to be exempt.
+    private static bool IsPropertySaleExempt(
+        IncomeItem income, List<CalculationBreakdownItem> breakdown,
+        ref int residentialOtherExemptCount)
     {
         var years    = income.PropertyHoldingYears ?? 0;
         var saleType = income.PropertySaleType ?? "";
@@ -467,15 +705,16 @@ public class BulgariaCalculator : ICountryTaxCalculator
         }
 
         // Art. 13 §1 т.2: ІНШЕ житло (RESIDENTIAL_OTHER), до 2 обʼєктів, власність > 5 років → звільнено
-        if (saleType == "RESIDENTIAL_OTHER" && years > 5)
+        if (saleType == "RESIDENTIAL_OTHER" && years > 5 && residentialOtherExemptCount < 2)
         {
+            residentialOtherExemptCount++;
             breakdown.Add(new CalculationBreakdownItem
             {
                 Section  = "deduction",
-                Label    = "Звільнення від ПДФО — продаж іншого житла (Art. 13 §1 т.2 ЗДДФЛ)",
+                Label    = $"Звільнення від ПДФО — продаж іншого житла №{residentialOtherExemptCount} (Art. 13 §1 т.2 ЗДДФЛ)",
                 Amount   = income.GrossAmount,
                 Currency = income.Currency ?? "BGN",
-                Note     = $"Жилищен имот у власності {years} р. (>5 р.) → звільнено від оподаткування."
+                Note     = $"Жилищен имот у власності {years} р. (>5 р.) → звільнено (об'єкт {residentialOtherExemptCount}/2)."
             });
             return true;
         }
@@ -493,12 +732,15 @@ public class BulgariaCalculator : ICountryTaxCalculator
         var (childOne, childTwo, childThreePlus, childDisabledBonus) =
             GetChildDeductionAmounts(profile.TaxYear);
 
+        // Art. 22в ЗДДФЛ: deduction covers children under 18 at the START of the tax year.
+        // The year a child turns 18 is the last eligible year (НАП practice).
+        // We check age on Jan 1 of the tax year = age on Dec 31 of the previous year.
+        // Adult disabled children qualify under Art. 18 (disability deduction) separately.
         var eligible = profile.Deductions.Children.Where(c =>
         {
-            var age = GetChildAge(c.BirthDate, profile.TaxYear);
-            if (age == null) return false;
-            if (age < 18) return true;
-            return (c.IsWorking != true && c.IsStudying != true) || c.IsDisabled == true;
+            var ageAtYearStart = GetChildAge(c.BirthDate, profile.TaxYear - 1); // age on Dec 31 of prev year = age on Jan 1 of tax year
+            if (ageAtYearStart == null) return false;
+            return ageAtYearStart < 18; // was a minor at the start of the tax year → eligible for full year
         }).ToList();
 
         var count = eligible.Count;
@@ -529,12 +771,15 @@ public class BulgariaCalculator : ICountryTaxCalculator
             GetEducationDeductionMax(profile.TaxYear));
 
         // Art. 19 ЗДДФЛ — voluntary pension + health insurance.
-        // Each type is capped individually at 10% of taxable income (чл. 19, ал. 2 ЗЗДО/КСО).
-        var voluntaryDeduction = profile.Deductions.VoluntaryContributions.Pension
-                               + profile.Deductions.VoluntaryContributions.Health;
-        // Apply the 10% of taxable income cap
-        if (taxableIncome > 0)
-            voluntaryDeduction = Math.Min(voluntaryDeduction, taxableIncome * 0.10m);
+        // Each type is capped INDIVIDUALLY at 10% of taxable income (чл. 19, ал. 2 ЗЗДО/КСО).
+        // Combined maximum = 20% of taxable income (10% pension + 10% health separately).
+        var voluntaryPension = taxableIncome > 0
+            ? Math.Min(profile.Deductions.VoluntaryContributions.Pension, taxableIncome * 0.10m)
+            : profile.Deductions.VoluntaryContributions.Pension;
+        var voluntaryHealth  = taxableIncome > 0
+            ? Math.Min(profile.Deductions.VoluntaryContributions.Health,  taxableIncome * 0.10m)
+            : profile.Deductions.VoluntaryContributions.Health;
+        var voluntaryDeduction = voluntaryPension + voluntaryHealth;
 
         // Art. 22 §1 ЗДДФЛ — charitable donations
         // Deductible amount = full donation sum, capped at % of taxable income per recipient type:

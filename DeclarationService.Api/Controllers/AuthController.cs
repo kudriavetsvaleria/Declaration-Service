@@ -212,28 +212,6 @@ public class AuthController : ControllerBase
         }
     }
 
-    /// <summary>Admin-only: manually confirm a user's email without a token.</summary>
-    [HttpPost("confirm-email")]
-    [Authorize(Roles = UserRoles.Admin)]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult> ConfirmEmail(
-        [FromBody] Contracts.ConfirmEmailRequest request,
-        CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(request.Email))
-            return BadRequest(new { error = "Email is required." });
-
-        var result = await _authService.ConfirmEmailAsync(request.Email, ct);
-        if (!result)
-            return BadRequest(new { error = "Could not confirm email." });
-
-        _logger.LogInformation("Admin {AdminId} manually confirmed email {Email}",
-            User.FindFirstValue(ClaimTypes.NameIdentifier), request.Email);
-
-        return Ok(new { message = "Email confirmed." });
-    }
-
     [HttpPost("change-password")]
     [Authorize]
     [ProducesResponseType(StatusCodes.Status200OK)]

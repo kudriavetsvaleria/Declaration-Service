@@ -26,6 +26,7 @@ public class ExchangeRatesController : ControllerBase
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<ActionResult<Dictionary<string, decimal>>> GetRates(
         [FromQuery] string base_currency = "EUR",
+        [FromQuery] int? year = null,
         CancellationToken ct = default)
     {
         var baseCurrency = base_currency.ToUpperInvariant();
@@ -34,7 +35,10 @@ public class ExchangeRatesController : ControllerBase
         if (!supported.Contains(baseCurrency))
             return BadRequest(new { error = $"Unsupported base currency '{baseCurrency}'. Supported: EUR, PLN, BGN, UAH." });
 
-        var rates = await _rateProvider.GetRatesAsync(baseCurrency, ct);
+        if (year.HasValue && (year.Value < 2000 || year.Value > DateTime.UtcNow.Year))
+            return BadRequest(new { error = $"Invalid year '{year}'. Must be between 2000 and {DateTime.UtcNow.Year}." });
+
+        var rates = await _rateProvider.GetRatesAsync(baseCurrency, year, ct);
 
         if (rates is null)
             return StatusCode(StatusCodes.Status503ServiceUnavailable,

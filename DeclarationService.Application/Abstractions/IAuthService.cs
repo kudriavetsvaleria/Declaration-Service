@@ -16,14 +16,4 @@ public interface IAuthService
     // Profile mutations
     Task<bool> ChangePasswordAsync(Guid userId, string oldPassword, string newPassword, CancellationToken ct);
 
-    // Email verification
-    Task SendVerificationEmailAsync(Guid userId, CancellationToken ct);
-    Task<bool> VerifyEmailByTokenAsync(string token, CancellationToken ct);
-
-    // Password reset
-    Task<bool> ForgotPasswordAsync(string email, CancellationToken ct);
-    Task<bool> ResetPasswordAsync(string token, string newPassword, CancellationToken ct);
-
-    // Admin operations
-    Task<bool> ConfirmEmailAsync(string email, CancellationToken ct);
 }

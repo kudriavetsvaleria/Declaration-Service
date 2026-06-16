@@ -11,8 +11,6 @@ public class AppDbContext : DbContext
     public DbSet<DeclarationEntity> Declarations => Set<DeclarationEntity>();
     public DbSet<LanguagePreferenceEntity> LanguagePreferences => Set<LanguagePreferenceEntity>();
     public DbSet<RefreshTokenEntity> RefreshTokens => Set<RefreshTokenEntity>();
-    public DbSet<EmailVerificationTokenEntity> EmailVerificationTokens => Set<EmailVerificationTokenEntity>();
-    public DbSet<PasswordResetTokenEntity> PasswordResetTokens => Set<PasswordResetTokenEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

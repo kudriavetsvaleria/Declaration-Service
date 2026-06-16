@@ -29,6 +29,12 @@ public class TaxProfile
     // Spain
     public string? AutonomousCommunity { get; set; }
 
+    // France-specific tax credits
+    public decimal? FrChildCareExpenses { get; set; }   // Art. 200 quater B CGI — garde d'enfants (< 6 ans), crédit 50%, cap 3 500 EUR/child
+    public decimal? FrHomeServiceExpenses { get; set; } // Art. 199 sexdecies CGI — emploi à domicile, crédit 50%, cap dépenses 12 000 EUR/an
+    public bool FrFraisReelsEnabled { get; set; }        // true = use actual professional expenses instead of abattement forfaitaire 10%
+    public decimal? FrFraisReels { get; set; }           // Art. 83 CGI — frais réels (actual work expenses declared by employee)
+
     // Poland-specific flags
     public bool? PlIsEntrepreneur { get; set; }  // Affects IKZE deduction cap (1.5× for entrepreneurs)
 
@@ -87,6 +93,9 @@ public class SocialInsuranceInfo
     public bool IsRegisteredInBG { get; set; }
     public bool IsVoluntary { get; set; }
     public decimal? ContributionsPaidInBG { get; set; }
+    // Quarterly advance PIT payments made during the year (чл. 67а ЗДДФЛ).
+    // Credited against final PIT liability in the annual tax return.
+    public decimal? AdvanceTaxPaidBG { get; set; }
     public decimal? ContributionsPaidInPL { get; set; }
     public decimal? ContributionsPaidInDE { get; set; }
     public decimal? ContributionsPaidInFR { get; set; }

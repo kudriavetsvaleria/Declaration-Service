@@ -38,53 +38,59 @@ public class FranceCalculator : ICountryTaxCalculator
         }
     };
 
-    // ── PFU — Prélèvement Forfaitaire Unique (investment income flat tax) ─────
+    // ── PFU — Prélèvement Forfaitaire Unique ──────────────────────────────────
+    // Applies to DIVIDEND and INTEREST only. PROPERTY_SALE uses Art. 150 U CGI (separate regime).
     // 12.8% IR + 17.2% prélèvements sociaux = 30% through 2024.
-    // From 2025: proposed increase to 33% for top bracket (not yet enacted as of mid-2025; keeping 30%).
-    private static decimal GetPfuRate(int taxYear) => taxYear >= 2025 ? 0.30m : 0.30m;
+    private static decimal GetPfuRate(int taxYear) => 0.30m;
 
-    // ── Salary expense abatement (abattement pour frais professionnels) ───────
-    // Art. 83 CGI: 10% of salary income, min 495 EUR, max 14,171 EUR (2024).
+    // ── Salary expense abatement (Art. 83 CGI) ────────────────────────────────
     private const decimal SalaryAllowanceRate = 0.10m;
-    private const decimal SalaryAllowanceMin  = 504m;   // 2024 (updated from 495 EUR)
+    private const decimal SalaryAllowanceMin  = 504m;    // 2024 (updated from 495 EUR)
     private const decimal SalaryAllowanceMax  = 14_171m; // 2024
 
-    // ── Voluntary pension deduction (PER/PERIN) ───────────────────────────────
-    // Art. 163 quatervicies CGI: 10% of net professional income of the prior year.
-    // Minimum floor: 4,637 EUR (2024); Maximum ceiling: 37,094 EUR (2024, ~8× PASS).
-    // We use current taxable income as a proxy for prior-year income (close enough for a wizard).
-    private const decimal PerDeductionRate  = 0.10m;
-    private const decimal PerFloorEUR       = 4_637m;
-    private const decimal PerCeilingEUR     = 37_094m;
+    // ── Voluntary pension deduction PER/PERIN (Art. 163 quatervicies CGI) ─────
+    private const decimal PerDeductionRate = 0.10m;
+    private const decimal PerFloorEUR      = 4_637m;
+    private const decimal PerCeilingEUR    = 37_094m;
 
-    // ── Donation tax credit (réduction d'impôt pour dons) ─────────────────────
-    // Art. 200 CGI: credit applied against tax due (NOT an income deduction).
-    // Eligible donation capped at 20% of revenu net imposable.
-    // 75% rate for hardship organizations (CCAS, Restos du Cœur, DV shelters — IsPublicBenefit flag)
-    //   up to €2,000 threshold (raised from €1,000 by Loi de finances 2026, effective Oct 14 2025).
-    // 66% rate for general public-interest organizations.
+    // ── Donation tax credit (Art. 200 CGI) ────────────────────────────────────
     private const decimal DonationCapRatio          = 0.20m;
     private const decimal DonationHardshipThreshold = 2_000m;
     private const decimal DonationHardshipRate      = 0.75m;
     private const decimal DonationStandardRate      = 0.66m;
 
-    // ── Quotient familial plafonnement ────────────────────────────────────────
-    // The tax benefit per extra half-part cannot exceed 1,759 EUR (2024 income / LFI 2025).
-    // Art. 197 CGI.
+    // ── Prélèvements sociaux rate (Art. 1600-0 C CGI) ─────────────────────────
+    // Applied on: rental income, plus-values immobilières (separate from PFU which bundles IR+PS)
+    private const decimal PrelevementsSociauxRate = 0.172m;
+
+    // ── Micro-foncier regime (Art. 32 CGI) ────────────────────────────────────
+    // 30% abatement on gross rent if total annual rent ≤ 15,000 EUR
+    private const decimal MicroFoncierThreshold = 15_000m;
+    private const decimal MicroFoncierAbatement = 0.30m;
+
+    // ── Garde d'enfants crédit (Art. 200 quater B CGI) ────────────────────────
+    // 50% of childcare expenses (crèche, assistante maternelle), cap 3,500 EUR per child under 6
+    private const decimal GardeEnfantsRate        = 0.50m;
+    private const decimal GardeEnfantsCapPerChild = 3_500m;
+
+    // ── Emploi à domicile crédit (Art. 199 sexdecies CGI) ────────────────────
+    // 50% of home-service expenses (cleaning, home help), expenses cap 12,000 EUR/year
+    private const decimal EmploiDomicileRate       = 0.50m;
+    private const decimal EmploiDomicileExpenseCap = 12_000m;
+
+    // ── Quotient familial cap per extra half-part (Art. 197 CGI) ─────────────
     private static decimal GetQfCapPerHalfPart(int taxYear) => taxYear >= 2024 ? 1_759m : 1_678m;
 
-    // ── Micro-entrepreneur social contribution rates ───────────────────────────
-    // Source: URSSAF, taux 2024 (versement libératoire ou cotisations globales).
-    // Calculated on chiffre d'affaires (turnover).
+    // ── Micro-entrepreneur social contribution rates (URSSAF, taux 2024) ──────
     private static decimal GetMicroContributionRate(string? activityType) => activityType switch
     {
-        "COMMERCIAL" => 0.123m,  // Vente de marchandises (BIC) — 12.3%
-        "LIBERAL"    => 0.211m,  // Professions libérales affiliées CIPAV — 21.1%
-        _            => 0.212m   // Prestations de services (BIC/BNC) — 21.2%
+        "COMMERCIAL" => 0.123m,  // Vente de marchandises (BIC)
+        "LIBERAL"    => 0.211m,  // Professions libérales CIPAV
+        _            => 0.212m   // Prestations de services BIC/BNC
     };
 
-    private static readonly HashSet<string> SpecialCategories =
-        new() { "DIVIDEND", "INTEREST", "PROPERTY_SALE" };
+    // PFU covers financial instruments only; PROPERTY_SALE is excluded
+    private static readonly HashSet<string> PfuCategories = new() { "DIVIDEND", "INTEREST" };
 
     public string CountryCode  => "FR";
     public string BaseCurrency => "EUR";
@@ -93,17 +99,19 @@ public class FranceCalculator : ICountryTaxCalculator
     {
         var breakdown         = new List<CalculationBreakdownItem>();
         var currencyBreakdown = new Dictionary<string, decimal>();
-        var yearFraction      = GetResidenceFraction(profile, profile.ResidencePeriods.FirstOrDefault()?.Country ?? "FR");
+        var warnings          = new List<string>();
+
+        // Fix: use "FR" explicitly — not profile.ResidencePeriods.FirstOrDefault()
+        var yearFraction = GetResidenceFraction(profile, "FR");
 
         decimal totalIncomeEUR      = 0m;
         decimal taxPaidEUR          = 0m;
-        decimal specialBaseEUR      = 0m;
-        decimal regularIncomeEUR    = 0m;
+        decimal pfuBaseEUR          = 0m;   // DIVIDEND + INTEREST → PFU
+        decimal regularIncomeEUR    = 0m;   // progressive IR base
         decimal employmentIncomeEUR = 0m;
+        decimal rentGrossEUR        = 0m;   // RENT tracked separately (micro-foncier + PS)
+        decimal propertySaleTaxEUR  = 0m;   // plus-values immobilières (separate regime)
 
-        // Detect micro-entrepreneur before the income loop to avoid double-counting:
-        // If status is MICRO_ENTREPRENEUR, self-employed revenue is handled separately (with abatement)
-        // via SelfEmployedRevenue field. FREELANCE/BUSINESS entries in Incomes must be skipped.
         var isMicro = string.Equals(profile.SelfEmployedStatus, "MICRO_ENTREPRENEUR",
                           StringComparison.OrdinalIgnoreCase)
                       && (profile.SelfEmployedRevenue ?? 0m) > 0;
@@ -113,28 +121,34 @@ public class FranceCalculator : ICountryTaxCalculator
             var pm           = GetPeriodMultiplier(income.Period, income.MonthsActive, yearFraction);
             var annualAmount = income.GrossAmount * pm;
             var grossEUR     = annualAmount * GetRate(income.Currency, exchangeRates);
+            var curr         = income.Currency ?? "EUR";
 
             totalIncomeEUR += grossEUR;
-            taxPaidEUR     += income.TaxWithheld * pm * GetRate(income.Currency, exchangeRates);
-
-            var curr = income.Currency ?? "EUR";
             currencyBreakdown[curr] = currencyBreakdown.GetValueOrDefault(curr) + annualAmount;
 
-            if (SpecialCategories.Contains(income.Category))
+            if (income.Category == "PROPERTY_SALE")
+                continue; // processed in dedicated loop below with abatement
+
+            if (income.Category == "RENT")
             {
-                specialBaseEUR += grossEUR;
+                rentGrossEUR += grossEUR;
+                taxPaidEUR   += income.TaxWithheld * pm * GetRate(income.Currency, exchangeRates);
+                continue;
             }
-            else if (isMicro && income.Category is "FREELANCE" or "BUSINESS")
+
+            if (PfuCategories.Contains(income.Category))
             {
-                // Skip: micro-entrepreneur revenue is declared via SelfEmployedRevenue and
-                // processed below with the statutory abatement. Including it here would double-count.
-                // The grossEUR is still added to totalIncomeEUR above for display purposes only.
+                pfuBaseEUR += grossEUR;
+                taxPaidEUR += income.TaxWithheld * pm * GetRate(income.Currency, exchangeRates);
+                continue;
             }
-            else
-            {
-                regularIncomeEUR += grossEUR;
-                if (income.Category == "EMPLOYMENT") employmentIncomeEUR += grossEUR;
-            }
+
+            if (isMicro && income.Category is "FREELANCE" or "BUSINESS")
+                continue; // double-count guard: handled via SelfEmployedRevenue below
+
+            regularIncomeEUR += grossEUR;
+            if (income.Category == "EMPLOYMENT") employmentIncomeEUR += grossEUR;
+            taxPaidEUR += income.TaxWithheld * pm * GetRate(income.Currency, exchangeRates);
         }
 
         breakdown.Add(new CalculationBreakdownItem
@@ -146,10 +160,102 @@ public class FranceCalculator : ICountryTaxCalculator
             Note     = "Converti depuis toutes les devises déclarées."
         });
 
+        // ── Plus-values immobilières (PROPERTY_SALE) ──────────────────────────
+        // Art. 150 U CGI: gain = prix cession − prix acquisition.
+        // Tax = 19% IR + 17.2% PS, each with distinct holding-period abatements (Art. 150 VC CGI).
+        // Fully distinct from PFU which applies only to financial instruments.
+        foreach (var income in profile.Incomes.Where(i => i.Category == "PROPERTY_SALE"))
+        {
+            var pm          = GetPeriodMultiplier(income.Period, income.MonthsActive, yearFraction);
+            var saleEUR     = income.GrossAmount * pm * GetRate(income.Currency, exchangeRates);
+            var purchaseEUR = (income.PropertyPurchasePrice ?? 0m) * GetRate(income.Currency, exchangeRates);
+            var netGain     = Math.Max(0m, saleEUR - purchaseEUR);
+            taxPaidEUR     += income.TaxWithheld * pm * GetRate(income.Currency, exchangeRates);
+
+            if (netGain <= 0m)
+            {
+                breakdown.Add(new CalculationBreakdownItem
+                {
+                    Section  = "tax",
+                    Label    = "Plus-value immobilière: pas de gain / No taxable gain",
+                    Amount   = 0m,
+                    Currency = "EUR",
+                    Note     = "Prix de cession ≤ prix d'acquisition. Aucune plus-value imposable."
+                });
+                continue;
+            }
+
+            var yearsHeld   = income.PropertyHoldingYears ?? 0;
+            var irAbatement = GetPropertyIrAbatement(yearsHeld);
+            var psAbatement = GetPropertyPsAbatement(yearsHeld);
+            var irBase      = netGain * (1m - irAbatement);
+            var psBase      = netGain * (1m - psAbatement);
+            var irTax       = irBase * 0.19m;
+            var psTax       = psBase * PrelevementsSociauxRate;
+            propertySaleTaxEUR += irTax + psTax;
+
+            if (yearsHeld == 0)
+                warnings.Add("PropertyHoldingYears non renseigné pour PROPERTY_SALE — l'abattement plus-value peut être inexact.");
+
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "tax",
+                Label    = $"Plus-value immobilière — {(income.PropertySaleType ?? "bien immeuble")} ({yearsHeld} ans de détention)",
+                Amount   = irTax + psTax,
+                Base     = netGain,
+                Currency = "EUR",
+                Note     = $"Abattement IR {irAbatement * 100:F0}% → base {irBase:F2} EUR × 19% = {irTax:F2} EUR. " +
+                           $"Abattement PS {psAbatement * 100:F0}% → base {psBase:F2} EUR × 17.2% = {psTax:F2} EUR. " +
+                           "(Art. 150 U + Art. 150 VC CGI)"
+            });
+        }
+
+        // ── Rent income: micro-foncier abatement + prélèvements sociaux 17.2% ─
+        // Art. 32 CGI: micro-foncier 30% abatement if gross rent ≤ 15,000 EUR/year.
+        // PS 17.2% is levied on net rental income regardless of regime (Art. 1600-0 C CGI).
+        decimal rentTaxableEUR = 0m;
+        decimal rentPsEUR      = 0m;
+
+        if (rentGrossEUR > 0m)
+        {
+            bool    isMicroFoncier = rentGrossEUR <= MicroFoncierThreshold;
+            decimal foncierAbat   = isMicroFoncier ? MicroFoncierAbatement : 0m;
+            rentTaxableEUR  = rentGrossEUR * (1m - foncierAbat);
+            regularIncomeEUR += rentTaxableEUR;
+            rentPsEUR        = rentTaxableEUR * PrelevementsSociauxRate;
+
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "income",
+                Label    = isMicroFoncier
+                    ? "Revenus fonciers — micro-foncier (abattement 30%, Art. 32 CGI)"
+                    : "Revenus fonciers — régime réel (sans abattement forfaitaire)",
+                Amount   = rentTaxableEUR,
+                Base     = rentGrossEUR,
+                Rate     = foncierAbat,
+                Currency = "EUR",
+                Note     = isMicroFoncier
+                    ? $"Revenus bruts {rentGrossEUR:F2} EUR ≤ 15 000 EUR → abattement forfaitaire 30%."
+                    : $"Revenus bruts {rentGrossEUR:F2} EUR > 15 000 EUR → régime réel recommandé (Form 2044)."
+            });
+
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "social",
+                Label    = "Prélèvements sociaux — revenus fonciers (17.2%)",
+                Amount   = rentPsEUR,
+                Base     = rentTaxableEUR,
+                Rate     = PrelevementsSociauxRate,
+                Currency = "EUR",
+                Note     = "CSG 9.2% + CRDS 0.5% + prélèvement solidarité 7.5% (Art. 1600-0 C CGI). " +
+                           "Applicables sur le revenu net foncier, quelle que soit la tranche IR."
+            });
+
+            if (rentGrossEUR > MicroFoncierThreshold)
+                warnings.Add("Revenus fonciers > 15 000 EUR : régime réel obligatoire — déclarez les charges réelles sur Form 2044.");
+        }
+
         // ── Social contributions for micro-entrepreneur ───────────────────────
-        // If the taxpayer is a micro-entrepreneur (auto-entrepreneur), social contributions
-        // are a flat % of turnover (chiffre d'affaires), calculated by URSSAF.
-        // These are NOT deductible from income tax base under the micro regime.
         decimal selfEmployedContribEUR = 0m;
 
         if (isMicro)
@@ -167,52 +273,63 @@ public class FranceCalculator : ICountryTaxCalculator
                 Rate     = rate,
                 Amount   = selfEmployedContribEUR,
                 Currency = "EUR",
-                Note     = $"Taux {rate * 100:F1}% selon activité ({profile.SelfEmployedActivityType ?? "SERVICES"}). " +
-                           "Calculées sur le CA HT. Non déductibles du revenu imposable en régime micro."
+                Note     = $"Taux {rate * 100:F1}% ({profile.SelfEmployedActivityType ?? "SERVICES"}). " +
+                           "Calculées sur CA HT. Non déductibles du revenu imposable en régime micro."
             });
 
-            // Add micro revenue to regular income (with micro abatement already implicit in the regime)
-            // Under micro regime, taxable income = CA × (1 - standard abatement rate)
-            // Abatement: 71% (vente), 50% (services BIC), 34% (BNC liberal)
-            decimal abatementRate = profile.SelfEmployedActivityType switch
+            decimal microAbatement = profile.SelfEmployedActivityType switch
             {
                 "COMMERCIAL" => 0.71m,
                 "LIBERAL"    => 0.34m,
                 _            => 0.50m
             };
-            var microTaxableIncome = revenue * (1m - abatementRate);
-            regularIncomeEUR += microTaxableIncome;
+            var microTaxable = revenue * (1m - microAbatement);
+            regularIncomeEUR += microTaxable;
 
             breakdown.Add(new CalculationBreakdownItem
             {
                 Section  = "income",
-                Label    = $"Revenu micro-entrepreneur (après abattement {abatementRate * 100:F0}%)",
+                Label    = $"Revenu micro-entrepreneur (après abattement {microAbatement * 100:F0}%)",
                 Base     = revenue,
-                Amount   = microTaxableIncome,
+                Amount   = microTaxable,
                 Currency = "EUR",
-                Note     = $"Abattement forfaitaire {abatementRate * 100:F0}% (Art. 50-0 ou 102 ter CGI)."
+                Note     = $"Abattement forfaitaire {microAbatement * 100:F0}% (Art. 50-0 ou 102 ter CGI)."
             });
         }
         else if (profile.IsSelfInsured == "YES" && (profile.SocialInsurance?.ContributionsPaidInFR ?? 0m) > 0)
         {
-            // Regular TNS (travailleur non salarié): contributions are deductible
+            // Regular TNS (travailleur non salarié): contributions deductible from income (Art. 154 bis CGI)
             var paid = profile.SocialInsurance!.ContributionsPaidInFR!.Value;
             selfEmployedContribEUR = paid;
             breakdown.Add(new CalculationBreakdownItem
             {
                 Section  = "social",
-                Label    = "Cotisations sociales TNS (déductibles du revenu)",
+                Label    = "Cotisations sociales TNS (déductibles du revenu, Art. 154 bis CGI)",
                 Amount   = paid,
-                Currency = "EUR",
-                Note     = "Cotisations RSI/SSI déductibles du bénéfice professionnel (Art. 154 bis CGI)."
+                Currency = "EUR"
             });
             regularIncomeEUR = Math.Max(0m, regularIncomeEUR - paid);
         }
 
-        // ── Salary expense abatement (abattement 10%) ─────────────────────────
-        var salaryAllowance = employmentIncomeEUR > 0m
-            ? Math.Min(Math.Max(employmentIncomeEUR * SalaryAllowanceRate, SalaryAllowanceMin), SalaryAllowanceMax)
-            : 0m;
+        // ── Salary expense abatement (abattement 10% OR frais réels, Art. 83 CGI) ─
+        decimal salaryAllowance;
+        string  fraisLabel;
+
+        if (profile.FrFraisReelsEnabled && (profile.FrFraisReels ?? 0m) > 0m && employmentIncomeEUR > 0m)
+        {
+            // Frais réels: actual declared expenses, not capped but must exceed 10% floor to be worth it
+            var reelsEUR = profile.FrFraisReels!.Value;
+            salaryAllowance = reelsEUR;
+            fraisLabel = $"Frais réels déclarés (Art. 83 CGI) — {reelsEUR:F2} EUR";
+            warnings.Add("Frais réels sélectionnés : conservez vos justificatifs (note de frais, tickets, km) — vérification possible dans les 3 ans.");
+        }
+        else
+        {
+            salaryAllowance = employmentIncomeEUR > 0m
+                ? Math.Min(Math.Max(employmentIncomeEUR * SalaryAllowanceRate, SalaryAllowanceMin), SalaryAllowanceMax)
+                : 0m;
+            fraisLabel = $"Abattement forfaitaire frais professionnels 10% (Art. 83 CGI)";
+        }
 
         var preDeductionTaxable = Math.Max(0m, regularIncomeEUR - salaryAllowance);
         var deductions          = CalculateDeductions(profile, preDeductionTaxable);
@@ -223,32 +340,30 @@ public class FranceCalculator : ICountryTaxCalculator
         breakdown.Add(new CalculationBreakdownItem
         {
             Section  = "deduction",
-            Label    = "Abattement frais professionnels 10% + déductions diverses",
+            Label    = fraisLabel + " + déductions diverses",
             Amount   = salaryAllowance + appliedDeduction,
             Base     = regularIncomeEUR,
             Currency = "EUR",
             Note     = $"Abattement salarial {salaryAllowance:F2} EUR + déductions {appliedDeduction:F2} EUR."
         });
 
-        // ── Quotient familial ─────────────────────────────────────────────────
+        // ── Quotient familial (Art. 197 CGI) ─────────────────────────────────
         var parts     = Math.Max(1m, FamilyParts(profile));
         var capHalf   = GetQfCapPerHalfPart(profile.TaxYear);
-        var baseParts = profile.FilingMode == "JOINT_SPOUSE" ? 2m : 1.5m; // 2 (couple) or 1.5 (parent isolé)
-        if (profile.FilingMode == "INDIVIDUAL") baseParts = 1m;
+        var baseParts = profile.FilingMode switch
+        {
+            "JOINT_SPOUSE"  => 2m,
+            "SINGLE_PARENT" => 1.5m,
+            _               => 1m
+        };
 
-        // Calculate tax without family parts (reference for cap)
         var taxNoChildren     = ProgressiveTax(taxableRegularEUR / baseParts, profile.TaxYear) * baseParts;
-        // Tax with full quotient familial (uncapped)
         var taxWithQFUncapped = ProgressiveTax(taxableRegularEUR / parts, profile.TaxYear) * parts;
-
-        // Extra half-parts from children
         var extraHalfParts    = (parts - baseParts) * 2m;
         var maxBenefit        = extraHalfParts * capHalf;
         var actualBenefit     = Math.Max(0m, taxNoChildren - taxWithQFUncapped);
         var cappedBenefit     = Math.Min(actualBenefit, maxBenefit);
-
-        // Final tax after capped quotient familial
-        var regularTaxEUR = Math.Max(0m, taxNoChildren - cappedBenefit);
+        var regularTaxEUR     = Math.Max(0m, taxNoChildren - cappedBenefit);
 
         breakdown.Add(new CalculationBreakdownItem
         {
@@ -262,9 +377,9 @@ public class FranceCalculator : ICountryTaxCalculator
                        $"Avantage appliqué: {cappedBenefit:F2} EUR."
         });
 
-        // ── PFU on investment income ──────────────────────────────────────────
+        // ── PFU on DIVIDEND + INTEREST ─────────────────────────────────────────
         var pfuRate          = GetPfuRate(profile.TaxYear);
-        var investmentTaxEUR = specialBaseEUR * pfuRate;
+        var investmentTaxEUR = pfuBaseEUR * pfuRate;
 
         if (investmentTaxEUR > 0)
             breakdown.Add(new CalculationBreakdownItem
@@ -272,11 +387,34 @@ public class FranceCalculator : ICountryTaxCalculator
                 Section  = "tax",
                 Label    = $"PFU — Prélèvement Forfaitaire Unique ({pfuRate * 100:F0}%)",
                 Amount   = investmentTaxEUR,
-                Base     = specialBaseEUR,
+                Base     = pfuBaseEUR,
                 Rate     = pfuRate,
                 Currency = "EUR",
-                Note     = "12.8% IR + 17.2% prélèvements sociaux. Dividendes, intérêts, plus-values."
+                Note     = "12.8% IR + 17.2% prélèvements sociaux. Dividendes et intérêts. (Art. 200 A CGI)"
             });
+
+        // ── CEHR — Contribution Exceptionnelle sur les Hauts Revenus ─────────
+        // Art. 223 sexies CGI. INDIVIDUAL: 3% on 250k–500k, 4% above 500k.
+        // JOINT_SPOUSE: 3% on 500k–1M, 4% above 1M.
+        var totalForCehr = taxableRegularEUR + pfuBaseEUR;
+        var cehrEUR      = CalculateCehr(totalForCehr, profile.FilingMode);
+
+        if (cehrEUR > 0m)
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "tax",
+                Label    = "CEHR — Contribution Exceptionnelle sur les Hauts Revenus",
+                Amount   = cehrEUR,
+                Base     = totalForCehr,
+                Currency = "EUR",
+                Note     = profile.FilingMode == "JOINT_SPOUSE"
+                    ? "3% sur la tranche 500k–1M EUR, 4% au-delà de 1M EUR (foyer fiscal). (Art. 223 sexies CGI)"
+                    : "3% sur la tranche 250k–500k EUR, 4% au-delà de 500k EUR (célibataire/veuf). (Art. 223 sexies CGI)"
+            });
+
+        // ── Tax credits ───────────────────────────────────────────────────────
+        var gardeEnfantsCredit   = CalculateGardeEnfantsCredit(profile);
+        var emploiDomicileCredit = CalculateEmploiDomicileCredit(profile);
 
         if (donationsCredit > 0m)
             breakdown.Add(new CalculationBreakdownItem
@@ -285,11 +423,32 @@ public class FranceCalculator : ICountryTaxCalculator
                 Label    = "Réduction d'impôt — dons aux œuvres (Art. 200 CGI)",
                 Amount   = donationsCredit,
                 Currency = "EUR",
-                Note     = "75% sur les 2 000 premiers EUR (organismes d'aide aux personnes en difficulté) " +
-                           "ou 66% pour les autres organismes d'intérêt général. Plafond: 20% du revenu net imposable."
+                Note     = "75% sur les 2 000 premiers EUR (aide aux personnes en difficulté) ou 66% pour autres orgs. Plafond: 20% du RNI."
             });
 
-        var estimatedTaxEUR = Math.Max(0m, regularTaxEUR + investmentTaxEUR - donationsCredit);
+        if (gardeEnfantsCredit > 0m)
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "credit",
+                Label    = "Crédit d'impôt — garde d'enfants hors domicile (Art. 200 quater B CGI)",
+                Amount   = gardeEnfantsCredit,
+                Currency = "EUR",
+                Note     = $"50% des dépenses (crèche, assistante maternelle). Cap: {GardeEnfantsCapPerChild:F0} EUR crédit/enfant < 6 ans."
+            });
+
+        if (emploiDomicileCredit > 0m)
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "credit",
+                Label    = "Crédit d'impôt — emploi à domicile (Art. 199 sexdecies CGI)",
+                Amount   = emploiDomicileCredit,
+                Currency = "EUR",
+                Note     = $"50% des dépenses de services à la personne. Plafond dépenses: {EmploiDomicileExpenseCap:F0} EUR/an."
+            });
+
+        var totalCredits    = donationsCredit + gardeEnfantsCredit + emploiDomicileCredit;
+        var estimatedTaxEUR = Math.Max(0m,
+            regularTaxEUR + investmentTaxEUR + rentPsEUR + propertySaleTaxEUR + cehrEUR - totalCredits);
         var remaining       = estimatedTaxEUR - taxPaidEUR;
         var overpayment     = remaining < 0m ? Math.Abs(remaining) : 0m;
         var remainingTaxEUR = Math.Max(0m, remaining);
@@ -310,14 +469,25 @@ public class FranceCalculator : ICountryTaxCalculator
             Note     = overpayment > 0m ? $"Remboursement: {overpayment:F2} EUR" : null
         });
 
+        // ── Confidence ────────────────────────────────────────────────────────
+        if (profile.Incomes.Any(i => i.Category == "PROPERTY_SALE" && (i.PropertyHoldingYears ?? 0) == 0))
+            warnings.Add("Durée de détention immobilière non renseignée — l'abattement plus-value peut être inexact.");
+        if (profile.Incomes.Any(i => !string.IsNullOrEmpty(i.SourceCountry)
+                                     && !string.Equals(i.SourceCountry, "FR", StringComparison.OrdinalIgnoreCase)))
+            warnings.Add("Revenus de source étrangère détectés. La convention France-Ukraine n'est pas en vigueur — risque de double imposition.");
+
+        var confidenceLevel = warnings.Count == 0 ? "HIGH"
+                            : warnings.Count == 1 ? "MEDIUM"
+                            : "LOW";
+
         return new TaxCalculationResult
         {
             CountryCode           = "FR",
             Currency              = "EUR",
             TotalIncomeBGN        = totalIncomeEUR,
-            SocialSecurityBGN     = selfEmployedContribEUR,
+            SocialSecurityBGN     = selfEmployedContribEUR + rentPsEUR,
             HealthInsuranceBGN    = 0m,
-            TotalTaxableIncomeBGN = taxableRegularEUR + specialBaseEUR,
+            TotalTaxableIncomeBGN = taxableRegularEUR + pfuBaseEUR,
             EstimatedTaxBGN       = estimatedTaxEUR,
             TaxPaidBGN            = taxPaidEUR,
             RemainingTaxBGN       = remainingTaxEUR,
@@ -335,17 +505,82 @@ public class FranceCalculator : ICountryTaxCalculator
                 Total      = appliedDeduction
             },
             DividendTax         = investmentTaxEUR,
-            RentTax             = 0m,
+            RentTax             = rentPsEUR,
             InterestTax         = 0m,
-            PropertySaleTax     = 0m,
+            PropertySaleTax     = propertySaleTaxEUR,
             EarlyFilingDiscount = 0m,
             FinalTaxDue         = remainingTaxEUR,
-            CalculationConfidence = new CalculationConfidenceResult { Level = "HIGH" },
-            Breakdown           = breakdown
+            CalculationConfidence = new CalculationConfidenceResult
+            {
+                Level    = confidenceLevel,
+                Warnings = warnings
+            },
+            Breakdown = breakdown
         };
     }
 
-    // ── Progressive tax (per income share, then ×parts) ───────────────────────
+    // ── IR abatement on property gains (Art. 150 VC CGI) ─────────────────────
+    // 0% for ≤5 years; 6%/yr for years 6–21; 4% for year 22; 100% exempt for 22+ years
+    private static decimal GetPropertyIrAbatement(int yearsHeld)
+    {
+        if (yearsHeld >= 22) return 1.0m;
+        if (yearsHeld <= 5)  return 0m;
+        return Math.Min(1m, (yearsHeld - 5) * 0.06m); // year 21 = 96%, year 22 = 100%
+    }
+
+    // ── PS abatement on property gains (Art. 150 VC CGI) ─────────────────────
+    // 1.65%/yr years 6–21; 1.6% year 22; 9%/yr years 23–30; 100% exempt for 30+ years
+    private static decimal GetPropertyPsAbatement(int yearsHeld)
+    {
+        if (yearsHeld >= 30) return 1.0m;
+        if (yearsHeld <= 5)  return 0m;
+        if (yearsHeld <= 21) return (yearsHeld - 5) * 0.0165m;
+        if (yearsHeld == 22) return 0.264m + 0.016m; // 16 × 1.65% + 1.6% = 28%
+        return 0.28m + (yearsHeld - 22) * 0.09m;     // years 23–30
+    }
+
+    // ── CEHR (Art. 223 sexies CGI) ────────────────────────────────────────────
+    private static decimal CalculateCehr(decimal totalTaxableIncome, string filingMode)
+    {
+        var (t1, t2) = filingMode == "JOINT_SPOUSE"
+            ? (500_000m, 1_000_000m)
+            : (250_000m, 500_000m);
+
+        if (totalTaxableIncome <= t1) return 0m;
+
+        return totalTaxableIncome > t2
+            ? (t2 - t1) * 0.03m + (totalTaxableIncome - t2) * 0.04m
+            : (totalTaxableIncome - t1) * 0.03m;
+    }
+
+    // ── Garde d'enfants crédit (Art. 200 quater B CGI) ───────────────────────
+    // 50% of external childcare expenses, cap 3,500 EUR credit per child under 6
+    private static decimal CalculateGardeEnfantsCredit(TaxProfile profile)
+    {
+        var expenses = profile.FrChildCareExpenses ?? 0m;
+        if (expenses <= 0m) return 0m;
+
+        var eligibleChildren = profile.Deductions.Children
+            .Count(c => DateTime.TryParse(c.BirthDate, out var bd)
+                        && (profile.TaxYear - bd.Year) < 6);
+
+        if (eligibleChildren == 0) return 0m;
+
+        var maxCredit = eligibleChildren * GardeEnfantsCapPerChild;
+        return Math.Min(expenses * GardeEnfantsRate, maxCredit);
+    }
+
+    // ── Emploi à domicile crédit (Art. 199 sexdecies CGI) ────────────────────
+    // 50% of eligible home-service expenses, expenses capped at 12,000 EUR/year
+    private static decimal CalculateEmploiDomicileCredit(TaxProfile profile)
+    {
+        var expenses = profile.FrHomeServiceExpenses ?? 0m;
+        if (expenses <= 0m) return 0m;
+
+        return Math.Min(expenses, EmploiDomicileExpenseCap) * EmploiDomicileRate;
+    }
+
+    // ── Progressive tax (per income share, then ×parts) ──────────────────────
     private static decimal ProgressiveTax(decimal baseAmount, int taxYear)
     {
         var b   = Math.Max(0m, baseAmount);
@@ -360,8 +595,7 @@ public class FranceCalculator : ICountryTaxCalculator
         return Math.Max(0m, tax);
     }
 
-    // ── Quotient familial — number of fiscal parts ────────────────────────────
-    // Art. 194 CGI. First two children: 0.5 part each; 3rd+: 1 part each.
+    // ── Quotient familial — number of fiscal parts (Art. 194 CGI) ────────────
     private static decimal FamilyParts(TaxProfile profile)
     {
         var n          = profile.Deductions.Children.Count;
@@ -379,12 +613,9 @@ public class FranceCalculator : ICountryTaxCalculator
     private static (decimal Disability, decimal Voluntary, decimal Total)
         CalculateDeductions(TaxProfile profile, decimal taxableIncome)
     {
-        // Art. 163 quatervicies CGI — épargne retraite (PER/PERP/PERIN)
-        // Cap = max(floor, min(10% × income, ceiling))
-        var perCap = Math.Max(PerFloorEUR, Math.Min(Math.Max(0m, taxableIncome) * PerDeductionRate, PerCeilingEUR));
+        var perCap    = Math.Max(PerFloorEUR, Math.Min(Math.Max(0m, taxableIncome) * PerDeductionRate, PerCeilingEUR));
         var voluntary = Math.Min(Math.Max(0m, profile.Deductions.VoluntaryContributions.Pension), perCap);
 
-        // Art. 157 bis CGI — disability: percentage-based floor deduction
         var disability = 0m;
         if (profile.Deductions.HasDisability)
         {
@@ -395,12 +626,10 @@ public class FranceCalculator : ICountryTaxCalculator
                 disability = Math.Max(taxableIncome * 0.10m, 2_700m);
         }
 
-        var total = voluntary + disability;
-        return (disability, voluntary, total);
+        return (disability, voluntary, voluntary + disability);
     }
 
-    // ── Donations tax credit — Art. 200 CGI ───────────────────────────────────
-    // This is a réduction d'impôt (deducted from tax due), NOT an income deduction.
+    // ── Donations tax credit (Art. 200 CGI) ───────────────────────────────────
     private static decimal CalculateDonationsCredit(TaxProfile profile, decimal taxableIncome)
     {
         var hardshipTotal = profile.Deductions.Donations
@@ -412,7 +641,6 @@ public class FranceCalculator : ICountryTaxCalculator
         var total = hardshipTotal + standardTotal;
         if (total <= 0m) return 0m;
 
-        // Cap eligible donation amount at 20% of revenu net imposable
         var cap = Math.Max(0m, taxableIncome) * DonationCapRatio;
         if (total > cap)
         {
@@ -421,12 +649,9 @@ public class FranceCalculator : ICountryTaxCalculator
             standardTotal *= ratio;
         }
 
-        // 75% on first €2,000 of hardship donations, 66% on the rest
         var hardshipCredit = Math.Min(hardshipTotal, DonationHardshipThreshold) * DonationHardshipRate
                            + Math.Max(0m, hardshipTotal - DonationHardshipThreshold) * DonationStandardRate;
-        var standardCredit = standardTotal * DonationStandardRate;
-
-        return hardshipCredit + standardCredit;
+        return hardshipCredit + standardTotal * DonationStandardRate;
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -438,7 +663,7 @@ public class FranceCalculator : ICountryTaxCalculator
 
     private static decimal GetResidenceFraction(TaxProfile profile, string countryCode)
     {
-        var cc = countryCode.ToUpperInvariant();
+        var cc   = countryCode.ToUpperInvariant();
         var days = 0;
         foreach (var p in profile.ResidencePeriods)
         {

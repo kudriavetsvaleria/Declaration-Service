@@ -30,7 +30,7 @@ public class TaxCalculationService : ITaxCalculationService
                 $"No tax calculator found for country '{countryCode}'. " +
                 $"Supported: {string.Join(", ", _calculators.Keys)}.");
 
-        var rates = await _rateProvider.GetRatesAsync(calculator.BaseCurrency, ct)
+        var rates = await _rateProvider.GetRatesAsync(calculator.BaseCurrency, profile.TaxYear, ct)
                     ?? new Dictionary<string, decimal>();
 
         return calculator.Calculate(profile, rates);
