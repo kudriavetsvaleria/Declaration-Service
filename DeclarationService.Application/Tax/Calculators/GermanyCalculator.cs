@@ -119,24 +119,20 @@ public class GermanyCalculator : ICountryTaxCalculator
     // ── Behinderten-Pauschbetrag (disability lump-sum allowance) ─────────────
     // §33b Abs. 3 EStG, amounts doubled from 2021.
     // Applied per GdB (Grad der Behinderung) bracket.
+    // Amounts doubled by Behinderten-Pauschbetragsgesetz 2021. Entry uses the LOWER bound
+    // of each official GdB bracket (20, 30, …, 100). The descending order guarantees that
+    // the first matching `gdb >= MinGdB` returns the correct band.
     private static readonly (int MinGdB, decimal Amount)[] DisabilityScale =
     {
-        (95, 2_840m),
-        (90, 2_340m),
-        (85, 2_040m), // Note: GdB goes in steps of 10 typically; 85 handled here
-        (80, 2_040m),
-        (75, 1_740m),
-        (70, 1_740m),
-        (65, 1_440m),
-        (60, 1_440m),
-        (55, 1_140m),
-        (50, 1_140m),
-        (45,   860m),
-        (40,   860m),
-        (35,   620m),
-        (30,   620m),
-        (25,   384m),
-        (20,   384m),
+        (100, 2_840m),
+        ( 90, 2_460m),
+        ( 80, 2_120m),
+        ( 70, 1_740m),
+        ( 60, 1_440m),
+        ( 50, 1_140m),
+        ( 40,   860m),
+        ( 30,   620m),
+        ( 20,   384m),
     };
     // Special: blind / permanently helpless / wheelchair-bound → 7,400 EUR
     private const decimal DisabilityBlindAmount = 7_400m;
@@ -159,9 +155,14 @@ public class GermanyCalculator : ICountryTaxCalculator
     private static decimal CalculateEmployeeVorsorge(decimal employmentEUR, int taxYear)
     {
         if (employmentEUR <= 0m) return 0m;
+        // Realistic split (employee share):
+        //   RV 9.3% (fully deductible since 2023, §10 Abs. 1 Nr. 2 EStG),
+        //   KV Basis ~7.3% (§10 Abs. 1 Nr. 3a EStG — Basisversorgung only),
+        //   PV ~1.7% (§10 Abs. 1 Nr. 3 EStG).
         var rv = Math.Min(employmentEUR, GetRvCeiling(taxYear)) * 0.093m;
-        var kvPv = Math.Min(employmentEUR, GetKvCeiling(taxYear)) * 0.090m;
-        return rv + kvPv;
+        var kv = Math.Min(employmentEUR, GetKvCeiling(taxYear)) * 0.073m;
+        var pv = Math.Min(employmentEUR, GetKvCeiling(taxYear)) * 0.017m;
+        return rv + kv + pv;
     }
 
     // Ehegattensplitting (§32a Abs. 5 EStG): tax = 2 · T(base / 2).
@@ -372,9 +373,12 @@ public class GermanyCalculator : ICountryTaxCalculator
         // ── Werbungskosten — Pendlerpauschale + Home-Office vs Pauschbetrag ──
         var days = Math.Max(0, profile.DeCommuteWorkingDays ?? 0);
         var distance = Math.Max(0m, profile.DeCommuteDistanceKm ?? 0m);
-        decimal pendlerEUR = days > 0 && distance > 0m
+        var pendlerRaw = days > 0 && distance > 0m
             ? days * (Math.Min(distance, 20m) * 0.30m + Math.Max(0m, distance - 20m) * 0.38m)
             : 0m;
+        // §9 Abs. 1 Nr. 4 Satz 2 EStG — Entfernungspauschale capped at 4 500 EUR
+        // unless the taxpayer commuted with their own / company car.
+        var pendlerEUR = profile.DeCommuteOwnCar == true ? pendlerRaw : Math.Min(pendlerRaw, 4_500m);
         var homeOfficeEUR = Math.Min(Math.Max(0, profile.DeHomeOfficeDays ?? 0), 210) * 6m;
         var werbungskostenActual = pendlerEUR + homeOfficeEUR;
         var pauschbetrag = GetEmploymentAllowance(profile.TaxYear);
@@ -470,6 +474,18 @@ public class GermanyCalculator : ICountryTaxCalculator
                 Currency = "EUR",
                 Note     = $"Nur der Betrag über der zumutbaren Belastung ({threshold:F0} EUR) ist abzugsfähig. " +
                            "Schwelle hängt von Einkommen und Kinderzahl ab (§33 Abs. 3 EStG)."
+            });
+        }
+        if (deductions.Childcare > 0m)
+        {
+            var perChildCap = profile.TaxYear >= 2025 ? 4_800m : 4_000m;
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "deduction",
+                Label    = "Kinderbetreuungskosten (§10 Abs. 1 Nr. 5 EStG)",
+                Amount   = deductions.Childcare,
+                Currency = "EUR",
+                Note     = $"2/3 фактичних витрат, ліміт {perChildCap:F0} EUR/дитину до 14 років."
             });
         }
 
@@ -616,8 +632,73 @@ public class GermanyCalculator : ICountryTaxCalculator
                 Note    = "Понад 10 років володіння або власне житло — не оподатковується."
             });
 
+        // ── §35a EStG — direct tax credits (Steuerermäßigung), reduce ESt, not the base ──
+        //   Abs. 2: haushaltsnahe Dienstleistungen — 20%, cap 4 000 EUR
+        //   Abs. 3: Handwerkerleistungen (labour only) — 20%, cap 1 200 EUR
+        var householdEUR = Math.Max(0m, profile.DeHouseholdServiceCosts ?? 0m);
+        var craftsmanEUR = Math.Max(0m, profile.DeCraftsmanLabourCosts ?? 0m);
+        var householdCredit = Math.Min(householdEUR * 0.20m, 4_000m);
+        var craftsmanCredit = Math.Min(craftsmanEUR * 0.20m, 1_200m);
+        var para35aCredit = Math.Min(householdCredit + craftsmanCredit, regularTaxEUR + progressionExtraEUR);
+        if (householdCredit > 0m)
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section = "tax",
+                Label   = "§35a Abs. 2 — Haushaltsnahe Dienstleistungen (кредит 20%)",
+                Amount  = -householdCredit,
+                Base    = householdEUR,
+                Rate    = 0.20m,
+                Currency = "EUR",
+                Note    = "Прямий вирахунок з ESt, ліміт 4 000 EUR. Потрібна безготівкова оплата."
+            });
+        if (craftsmanCredit > 0m)
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section = "tax",
+                Label   = "§35a Abs. 3 — Handwerkerleistungen (кредит 20% на роботу)",
+                Amount  = -craftsmanCredit,
+                Base    = craftsmanEUR,
+                Rate    = 0.20m,
+                Currency = "EUR",
+                Note    = "Лише вартість праці, ліміт 1 200 EUR."
+            });
+
+        // ── §34c EStG — foreign tax credit (Anrechnung) ──────────────────────
+        var reliefMethod = profile.ForeignTaxRelief?.Method ?? "NONE";
+        var foreignTaxPaidEUR = Math.Max(0m, (profile.ForeignTaxRelief?.ForeignTaxPaid ?? 0m)
+                                * GetRate(profile.ForeignTaxRelief?.Currency, exchangeRates));
+        var foreignTaxCreditEUR = 0m;
+        if (reliefMethod == "CREDIT" && foreignTaxPaidEUR > 0m && taxableRegularEUR > 0m)
+        {
+            var foreignIncomeEUR = 0m;
+            foreach (var i in profile.Incomes)
+            {
+                if (string.Equals(i.SourceCountry, "DE", StringComparison.OrdinalIgnoreCase)) continue;
+                if (InvestmentCategories.Contains(i.Category)) continue;
+                if (i.Category == "PROPERTY_SALE") continue;
+                var pm = GetPeriodMultiplier(i.Period, i.MonthsActive, yearFraction);
+                foreignIncomeEUR += i.GrossAmount * pm * GetRate(i.Currency, exchangeRates);
+            }
+            if (foreignIncomeEUR > 0m && regularIncomeEUR > 0m)
+            {
+                var limit = regularTaxEUR * (foreignIncomeEUR / regularIncomeEUR);
+                foreignTaxCreditEUR = Math.Min(foreignTaxPaidEUR, limit);
+                breakdown.Add(new CalculationBreakdownItem
+                {
+                    Section = "tax",
+                    Label   = "§34c EStG — зарахування іноземного податку (Anrechnung)",
+                    Amount  = -foreignTaxCreditEUR,
+                    Base    = foreignTaxPaidEUR,
+                    Currency = "EUR",
+                    Note    = $"Ліміт зарахування {limit:F2} EUR (частка DE-податку на іноземний дохід)."
+                });
+            }
+        }
+
         // ── Final tax ─────────────────────────────────────────────────────────
-        var estimatedTaxEUR = regularTaxEUR + soliEUR + investmentTaxEUR + progressionExtraEUR + kirchensteuerEUR;
+        var estimatedTaxEUR = Math.Max(0m,
+            regularTaxEUR + soliEUR + investmentTaxEUR + progressionExtraEUR + kirchensteuerEUR
+            - para35aCredit - foreignTaxCreditEUR);
         var remaining       = estimatedTaxEUR - taxPaidEUR;
         var overpayment     = remaining < 0m ? Math.Abs(remaining) : 0m;
         var remainingTaxEUR = Math.Max(0m, remaining);
@@ -710,17 +791,25 @@ public class GermanyCalculator : ICountryTaxCalculator
     }
 
     // ── Deduction calculation ─────────────────────────────────────────────────
-    private static (decimal Disability, decimal Voluntary, decimal Donations, decimal Medical, decimal Total)
+    private static (decimal Disability, decimal Voluntary, decimal Donations, decimal Medical, decimal Childcare, decimal Total)
         CalculateDeductions(TaxProfile profile, decimal taxableIncome)
     {
-        // §33b Abs. 3 EStG — Behinderten-Pauschbetrag by GdB bracket
+        // §33b Abs. 3 EStG — Behinderten-Pauschbetrag.
+        // Special flat 7 400 EUR for blind / Hilflos (Merkzeichen H/Bl) per Satz 3.
         var disability = 0m;
         if (profile.Deductions.HasDisability)
         {
-            var gdb = profile.Deductions.DisabilityPercentage ?? 0;
-            foreach (var (minGdB, amount) in DisabilityScale)
+            if (profile.DeDisabilityIsBlindOrHelpless == true)
             {
-                if (gdb >= minGdB) { disability = amount; break; }
+                disability = DisabilityBlindAmount;
+            }
+            else
+            {
+                var gdb = profile.Deductions.DisabilityPercentage ?? 0;
+                foreach (var (minGdB, amount) in DisabilityScale)
+                {
+                    if (gdb >= minGdB) { disability = amount; break; }
+                }
             }
         }
 
@@ -746,8 +835,33 @@ public class GermanyCalculator : ICountryTaxCalculator
             medical = Math.Max(0m, amount - threshold);
         }
 
-        var total = disability + voluntary + donations + medical;
-        return (disability, voluntary, donations, medical, total);
+        // §10 Abs. 1 Nr. 5 EStG — Kinderbetreuungskosten.
+        // 2/3 of qualified childcare costs; cap raised from 4 000 to 4 800 EUR/child from 2025.
+        // Child must be under 14 (or disabled, any age).
+        var childcare = 0m;
+        var childcareTotal = Math.Max(0m, profile.DeChildcareCostsTotal ?? 0m);
+        if (childcareTotal > 0m)
+        {
+            var eligibleForCare = profile.Deductions.Children.Count(c =>
+            {
+                if (string.IsNullOrEmpty(c.BirthDate)) return false;
+                if (c.IsDisabled == true) return true;
+                if (!DateOnly.TryParse(c.BirthDate, out var birth)) return false;
+                var end = new DateOnly(profile.TaxYear, 12, 31);
+                var age = end.Year - birth.Year;
+                if (birth.AddYears(age) > end) age--;
+                return age < 14;
+            });
+            if (eligibleForCare > 0)
+            {
+                var perChildCap = profile.TaxYear >= 2025 ? 4_800m : 4_000m;
+                var twoThirds = childcareTotal * (2m / 3m);
+                childcare = Math.Min(twoThirds, perChildCap * eligibleForCare);
+            }
+        }
+
+        var total = disability + voluntary + donations + medical + childcare;
+        return (disability, voluntary, donations, medical, childcare, total);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

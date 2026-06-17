@@ -52,6 +52,11 @@ public class TaxProfile
     public decimal? DePropertyAcquisitionCosts { get; set; } // notary, Grunderwerbsteuer, broker
     public bool? DeIsSingleParentWithChildInHousehold { get; set; } // §24b EStG
     public int? DeAdditionalChildrenInHousehold { get; set; }       // +240 EUR each beyond first
+    public bool? DeCommuteOwnCar { get; set; }                       // §9 Abs. 1 Nr. 4 — waives 4 500 EUR cap
+    public bool? DeDisabilityIsBlindOrHelpless { get; set; }         // §33b Abs. 3 Satz 3 — flat 7 400 EUR
+    public decimal? DeChildcareCostsTotal { get; set; }              // §10 Abs. 1 Nr. 5 — 2/3 deductible
+    public decimal? DeHouseholdServiceCosts { get; set; }            // §35a Abs. 2 — 20% credit, cap 4 000
+    public decimal? DeCraftsmanLabourCosts { get; set; }             // §35a Abs. 3 — 20% credit, cap 1 200
 
     // Self-employment (BG / PL / DE / FR / ES)
     // JDG=Poland, SVOBODNA_PRAKTIKA/ET_BG=Bulgaria, FREIBERUFLER/GEWERBETREIBENDER=Germany,
