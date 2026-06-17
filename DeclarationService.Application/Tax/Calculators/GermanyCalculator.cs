@@ -208,19 +208,24 @@ public class GermanyCalculator : ICountryTaxCalculator
             else if (income.Category == "PROPERTY_SALE")
             {
                 // §23 EStG — private Veräußerungsgeschäft.
-                // Owner-occupied or held >= 10 years → exempt; otherwise gain (sale − purchase)
-                // is added to regular income and taxed progressively.
-                var exempt = (income.PropertyHoldingYears ?? 0) >= 10
-                              || income.PropertySaleType == "RESIDENTIAL_PRIMARY";
-                if (exempt)
+                // Exemption requires either (a) holding period ≥ 10 years, or
+                // (b) own use in the year of sale + the two preceding years
+                // (DePropertyOwnUseFullPeriod must be confirmed by the user).
+                var heldOver10y = (income.PropertyHoldingYears ?? 0) >= 10;
+                var ownUseExempt = income.PropertySaleType == "RESIDENTIAL_PRIMARY"
+                                   && profile.DePropertyOwnUseFullPeriod == true;
+                if (heldOver10y || ownUseExempt)
                 {
                     propertyExemptEUR += grossEUR;
                 }
                 else
                 {
+                    // Basis = purchase price + Anschaffungsnebenkosten (notary, Grunderwerb-
+                    // steuer, broker). Simplified: doesn't subtract AfA claimed on prior rental.
                     var purchaseEUR = (income.PropertyPurchasePrice ?? 0m)
                                       * GetRate(income.Currency, exchangeRates);
-                    var gainEUR = Math.Max(0m, grossEUR - purchaseEUR);
+                    var acquisitionCostsEUR = Math.Max(0m, profile.DePropertyAcquisitionCosts ?? 0m);
+                    var gainEUR = Math.Max(0m, grossEUR - purchaseEUR - acquisitionCostsEUR);
                     propertyGainEUR += gainEUR;
                     regularIncomeEUR += gainEUR;
                 }
@@ -242,10 +247,12 @@ public class GermanyCalculator : ICountryTaxCalculator
         });
 
         // ── Social insurance contributions ────────────────────────────────────
-        // Bug fix: was incorrectly reading ContributionsPaidInPL (Poland field).
-        // Now correctly reads ContributionsPaidInDE.
+        // Self-insured contributions cover only non-employment activities (Freiberufler /
+        // Gewerbe / Rent). They do NOT replace the employee Vorsorgepauschale on wages —
+        // both are applied independently when both income sources exist.
         var hasSelfInsured = profile.IsSelfInsured == "YES" ||
-            profile.Incomes.Any(i => SelfInsuredCategories.Contains(i.Category));
+            profile.Incomes.Any(i => SelfInsuredCategories.Contains(i.Category)) ||
+            (profile.SocialInsurance?.ContributionsPaidInDE ?? 0m) > 0m;
 
         decimal socialSecurityEUR  = 0m;
         decimal healthInsuranceEUR = 0m;
@@ -346,10 +353,9 @@ public class GermanyCalculator : ICountryTaxCalculator
         }
 
         // ── Vorsorgepauschale (§10 EStG) — employee social-contribution deduction ─
-        // Applies when no self-insured contributions were entered (avoid double-counting).
-        var employeeVorsorgeEUR = !hasSelfInsured
-            ? CalculateEmployeeVorsorge(employmentIncomeEUR, profile.TaxYear)
-            : 0m;
+        // Always applies to EMPLOYMENT income; co-exists with self-insured contributions
+        // on Freiberufler/Gewerbe/Rent income (each covers a different source).
+        var employeeVorsorgeEUR = CalculateEmployeeVorsorge(employmentIncomeEUR, profile.TaxYear);
         if (employeeVorsorgeEUR > 0m)
         {
             breakdown.Add(new CalculationBreakdownItem
@@ -388,8 +394,67 @@ public class GermanyCalculator : ICountryTaxCalculator
             });
         }
 
+        // ── §24a EStG — Altersentlastungsbetrag for taxpayers ≥ 64 ────────────
+        var altersentlastungEUR = 0m;
+        if (DateOnly.TryParse(profile.TaxpayerBirthDate, out var birth))
+        {
+            var ageAtYearStart = profile.TaxYear - birth.Year - 1;
+            if (ageAtYearStart >= 64)
+            {
+                var cohortYear = birth.Year + 64;
+                var stepsFrom2005 = Math.Max(0, cohortYear - 2005);
+                var pct = Math.Max(0.136m, 0.40m - stepsFrom2005 * 0.0136m);
+                var cap = Math.Max(646m, 1900m - stepsFrom2005 * 64m);
+                var pensionEUR = profile.Incomes.Where(i => i.Category == "PENSION")
+                    .Sum(i => i.GrossAmount * GetPeriodMultiplier(i.Period, i.MonthsActive, yearFraction)
+                              * GetRate(i.Currency, exchangeRates));
+                var altersBase = Math.Max(0m, regularIncomeEUR - pensionEUR);
+                altersentlastungEUR = Math.Min(cap, altersBase * pct);
+                if (altersentlastungEUR > 0m)
+                    breakdown.Add(new CalculationBreakdownItem
+                    {
+                        Section = "deduction",
+                        Label   = $"Altersentlastungsbetrag (§24a EStG, {pct * 100m:F1}%)",
+                        Amount  = altersentlastungEUR,
+                        Base    = altersBase,
+                        Currency = "EUR",
+                        Note    = "Додаткова знижка для платників ≥64 років (когорта фіксується)."
+                    });
+            }
+        }
+
+        // ── §24b EStG — Entlastungsbetrag für Alleinerziehende ──────────────
+        var alleinerziehendeEUR = 0m;
+        if (profile.DeIsSingleParentWithChildInHousehold == true && !isJoint)
+        {
+            var extra = Math.Max(0, profile.DeAdditionalChildrenInHousehold ?? 0);
+            alleinerziehendeEUR = 4_260m + extra * 240m;
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section = "deduction",
+                Label   = "Entlastungsbetrag für Alleinerziehende (§24b EStG)",
+                Amount  = alleinerziehendeEUR,
+                Currency = "EUR",
+                Note    = $"4 260 EUR + 240 EUR × {extra} додаткових дітей у домогосподарстві."
+            });
+        }
+
+        // ── §10 Abs. 1 Nr. 4 — Kirchensteuer of prior year as Sonderausgabe ─
+        var churchTaxSonderausgabeEUR = Math.Max(0m, profile.DeChurchTaxPaidPriorYear ?? 0m);
+        if (churchTaxSonderausgabeEUR > 0m)
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section = "deduction",
+                Label   = "Kirchensteuer попереднього року (§10 Abs. 1 Nr. 4 EStG)",
+                Amount  = churchTaxSonderausgabeEUR,
+                Currency = "EUR",
+                Note    = "Сплачена у попередньому році церковна податок вираховується у поточному."
+            });
+
         var preDeductionTaxable = Math.Max(0m, regularIncomeEUR - socialSecurityEUR - healthInsuranceEUR
-                                               - employeeVorsorgeEUR - empAllowance - kinderfreibetragApplied);
+                                               - employeeVorsorgeEUR - empAllowance
+                                               - altersentlastungEUR - alleinerziehendeEUR
+                                               - churchTaxSonderausgabeEUR - kinderfreibetragApplied);
         var deductions          = CalculateDeductions(profile, preDeductionTaxable);
         var appliedDeduction    = Math.Min(preDeductionTaxable, deductions.Total);
         var taxableRegularEUR   = Math.Max(0m, preDeductionTaxable - appliedDeduction);
@@ -488,10 +553,33 @@ public class GermanyCalculator : ICountryTaxCalculator
                 Note     = "Капітальний дохід після Sparer-Pauschbetrag. Зазвичай утримується брокером/банком."
             });
 
+        // ── Progressionsvorbehalt (§32b EStG) — Lohnersatzleistungen ──────────
+        var lohnersatzTotalEUR =
+            Math.Max(0m, profile.DeKrankengeld ?? 0m) +
+            Math.Max(0m, profile.DeElterngeld ?? 0m) +
+            Math.Max(0m, profile.DeKurzarbeitergeld ?? 0m) +
+            Math.Max(0m, profile.DeMutterschaftsgeld ?? 0m);
+        var progressionExtraEUR = 0m;
+        if (lohnersatzTotalEUR > 0m)
+        {
+            var taxOwn = IncomeTaxDE(taxableRegularEUR, profile.TaxYear, isJoint);
+            var taxWith = IncomeTaxDE(taxableRegularEUR + lohnersatzTotalEUR, profile.TaxYear, isJoint);
+            progressionExtraEUR = Math.Max(0m, taxWith - taxOwn);
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section = "tax",
+                Label   = "Progressionsvorbehalt — Lohnersatzleistungen (§32b EStG)",
+                Amount  = progressionExtraEUR,
+                Base    = lohnersatzTotalEUR,
+                Currency = "EUR",
+                Note    = $"Сума {lohnersatzTotalEUR:F0} EUR (Krankengeld + Elterngeld + Kurzarbeit + Mutterschaft) не оподатковується, але підвищує ефективну ставку."
+            });
+        }
+
         // ── Kirchensteuer (church tax) — 8% (BY/BW) or 9% on income tax ───────
         var churchRate = profile.DeChurchTaxRate ?? 0m;
         var kirchensteuerEUR = churchRate > 0m
-            ? (regularTaxEUR + investmentTaxEUR) * churchRate
+            ? (regularTaxEUR + progressionExtraEUR + investmentTaxEUR) * churchRate
             : 0m;
         if (kirchensteuerEUR > 0m)
         {
@@ -529,7 +617,7 @@ public class GermanyCalculator : ICountryTaxCalculator
             });
 
         // ── Final tax ─────────────────────────────────────────────────────────
-        var estimatedTaxEUR = regularTaxEUR + soliEUR + investmentTaxEUR + kirchensteuerEUR;
+        var estimatedTaxEUR = regularTaxEUR + soliEUR + investmentTaxEUR + progressionExtraEUR + kirchensteuerEUR;
         var remaining       = estimatedTaxEUR - taxPaidEUR;
         var overpayment     = remaining < 0m ? Math.Abs(remaining) : 0m;
         var remainingTaxEUR = Math.Max(0m, remaining);

@@ -43,6 +43,15 @@ public class TaxProfile
     public decimal? DeCommuteDistanceKm { get; set; }    // one-way home→work distance in km
     public int? DeCommuteWorkingDays { get; set; }       // working days per year (~220)
     public int? DeHomeOfficeDays { get; set; }           // home-office days, capped at 210
+    public decimal? DeChurchTaxPaidPriorYear { get; set; } // Sonderausgabe (§10 Abs. 1 Nr. 4 EStG)
+    public decimal? DeKrankengeld { get; set; }            // Progressionsvorbehalt
+    public decimal? DeElterngeld { get; set; }
+    public decimal? DeKurzarbeitergeld { get; set; }
+    public decimal? DeMutterschaftsgeld { get; set; }
+    public bool? DePropertyOwnUseFullPeriod { get; set; }  // §23 own-use exemption requirement
+    public decimal? DePropertyAcquisitionCosts { get; set; } // notary, Grunderwerbsteuer, broker
+    public bool? DeIsSingleParentWithChildInHousehold { get; set; } // §24b EStG
+    public int? DeAdditionalChildrenInHousehold { get; set; }       // +240 EUR each beyond first
 
     // Self-employment (BG / PL / DE / FR / ES)
     // JDG=Poland, SVOBODNA_PRAKTIKA/ET_BG=Bulgaria, FREIBERUFLER/GEWERBETREIBENDER=Germany,
