@@ -143,8 +143,32 @@ public class GermanyCalculator : ICountryTaxCalculator
 
     private static readonly HashSet<string> SelfInsuredCategories =
         new() { "FREELANCE", "BUSINESS", "RENT", "OTHER" };
+    // Abgeltungssteuer (§32d EStG) covers capital income only. PROPERTY_SALE goes through
+    // §23 EStG (Spekulationsgeschäft): progressive within 10 years, otherwise tax-free.
     private static readonly HashSet<string> InvestmentCategories =
-        new() { "DIVIDEND", "INTEREST", "PROPERTY_SALE" };
+        new() { "DIVIDEND", "INTEREST" };
+
+    // ── Beitragsbemessungsgrenzen for Vorsorgepauschale estimate ──────────────
+    private static decimal GetRvCeiling(int taxYear) => taxYear >= 2025 ? 96_600m
+        : taxYear == 2024 ? 90_600m : 87_600m;
+    private static decimal GetKvCeiling(int taxYear) => taxYear >= 2025 ? 66_150m
+        : taxYear == 2024 ? 62_100m : 59_850m;
+
+    // Vorsorgepauschale (§10 EStG) — employee share of statutory social contributions.
+    // Critical deduction for employed users that was previously missing.
+    private static decimal CalculateEmployeeVorsorge(decimal employmentEUR, int taxYear)
+    {
+        if (employmentEUR <= 0m) return 0m;
+        var rv = Math.Min(employmentEUR, GetRvCeiling(taxYear)) * 0.093m;
+        var kvPv = Math.Min(employmentEUR, GetKvCeiling(taxYear)) * 0.090m;
+        return rv + kvPv;
+    }
+
+    // Ehegattensplitting (§32a Abs. 5 EStG): tax = 2 · T(base / 2).
+    private static decimal IncomeTaxDE(decimal baseAmount, int taxYear, bool isJoint)
+        => isJoint
+            ? 2m * ProgressiveTax(Math.Max(0m, baseAmount) / 2m, taxYear)
+            : ProgressiveTax(baseAmount, taxYear);
 
     public string CountryCode  => "DE";
     public string BaseCurrency => "EUR";
@@ -161,6 +185,8 @@ public class GermanyCalculator : ICountryTaxCalculator
         decimal investmentBaseEUR  = 0m;
         decimal regularIncomeEUR   = 0m;
         decimal employmentIncomeEUR = 0m;
+        decimal propertyGainEUR    = 0m;
+        decimal propertyExemptEUR  = 0m;
 
         // ── Aggregate incomes ─────────────────────────────────────────────────
         foreach (var income in profile.Incomes)
@@ -176,7 +202,29 @@ public class GermanyCalculator : ICountryTaxCalculator
             currencyBreakdown[curr] = currencyBreakdown.GetValueOrDefault(curr) + annualAmount;
 
             if (InvestmentCategories.Contains(income.Category))
+            {
                 investmentBaseEUR += grossEUR;
+            }
+            else if (income.Category == "PROPERTY_SALE")
+            {
+                // §23 EStG — private Veräußerungsgeschäft.
+                // Owner-occupied or held >= 10 years → exempt; otherwise gain (sale − purchase)
+                // is added to regular income and taxed progressively.
+                var exempt = (income.PropertyHoldingYears ?? 0) >= 10
+                              || income.PropertySaleType == "RESIDENTIAL_PRIMARY";
+                if (exempt)
+                {
+                    propertyExemptEUR += grossEUR;
+                }
+                else
+                {
+                    var purchaseEUR = (income.PropertyPurchasePrice ?? 0m)
+                                      * GetRate(income.Currency, exchangeRates);
+                    var gainEUR = Math.Max(0m, grossEUR - purchaseEUR);
+                    propertyGainEUR += gainEUR;
+                    regularIncomeEUR += gainEUR;
+                }
+            }
             else
             {
                 regularIncomeEUR += grossEUR;
@@ -261,9 +309,9 @@ public class GermanyCalculator : ICountryTaxCalculator
         decimal kinderfreibetragApplied = 0m;
         if (childCount > 0 && totalKinderfreibetrag > 0)
         {
-            // Estimate tax saving from Kinderfreibetrag vs Kindergeld
-            var taxWithout    = ProgressiveTax(regularIncomeEUR, profile.TaxYear);
-            var taxWith       = ProgressiveTax(Math.Max(0m, regularIncomeEUR - totalKinderfreibetrag), profile.TaxYear);
+            // Estimate tax saving from Kinderfreibetrag vs Kindergeld (Günstigerprüfung).
+            var taxWithout    = IncomeTaxDE(regularIncomeEUR, profile.TaxYear, isJoint);
+            var taxWith       = IncomeTaxDE(Math.Max(0m, regularIncomeEUR - totalKinderfreibetrag), profile.TaxYear, isJoint);
             var taxSaving     = taxWithout - taxWith;
             var kindergeldReceived = childCount * kindergeldPerChild * (isJoint ? 1m : 0.5m);
 
@@ -297,10 +345,51 @@ public class GermanyCalculator : ICountryTaxCalculator
             }
         }
 
-        // ── Allowances and deductions ─────────────────────────────────────────
-        var empAllowance        = employmentIncomeEUR > 0m ? GetEmploymentAllowance(profile.TaxYear) : 0m;
+        // ── Vorsorgepauschale (§10 EStG) — employee social-contribution deduction ─
+        // Applies when no self-insured contributions were entered (avoid double-counting).
+        var employeeVorsorgeEUR = !hasSelfInsured
+            ? CalculateEmployeeVorsorge(employmentIncomeEUR, profile.TaxYear)
+            : 0m;
+        if (employeeVorsorgeEUR > 0m)
+        {
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "social",
+                Label    = "Vorsorgepauschale (§10 EStG) — Arbeitnehmer-Anteil",
+                Amount   = employeeVorsorgeEUR,
+                Base     = employmentIncomeEUR,
+                Currency = "EUR",
+                Note     = "Оцінка внеску працівника: ~9,3% пенсія + ~9,0% медицина/догляд у межах внескових стель."
+            });
+        }
+
+        // ── Werbungskosten — Pendlerpauschale + Home-Office vs Pauschbetrag ──
+        var days = Math.Max(0, profile.DeCommuteWorkingDays ?? 0);
+        var distance = Math.Max(0m, profile.DeCommuteDistanceKm ?? 0m);
+        decimal pendlerEUR = days > 0 && distance > 0m
+            ? days * (Math.Min(distance, 20m) * 0.30m + Math.Max(0m, distance - 20m) * 0.38m)
+            : 0m;
+        var homeOfficeEUR = Math.Min(Math.Max(0, profile.DeHomeOfficeDays ?? 0), 210) * 6m;
+        var werbungskostenActual = pendlerEUR + homeOfficeEUR;
+        var pauschbetrag = GetEmploymentAllowance(profile.TaxYear);
+        var empAllowance = employmentIncomeEUR > 0m
+            ? Math.Max(pauschbetrag, werbungskostenActual)
+            : 0m;
+        if (employmentIncomeEUR > 0m && werbungskostenActual > pauschbetrag)
+        {
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "deduction",
+                Label    = "Werbungskosten — Pendlerpauschale + Home-Office",
+                Amount   = werbungskostenActual,
+                Base     = employmentIncomeEUR,
+                Currency = "EUR",
+                Note     = $"Pendler {pendlerEUR:F0} EUR + Home-Office {homeOfficeEUR:F0} EUR > Pauschbetrag {pauschbetrag:F0} EUR."
+            });
+        }
+
         var preDeductionTaxable = Math.Max(0m, regularIncomeEUR - socialSecurityEUR - healthInsuranceEUR
-                                               - empAllowance - kinderfreibetragApplied);
+                                               - employeeVorsorgeEUR - empAllowance - kinderfreibetragApplied);
         var deductions          = CalculateDeductions(profile, preDeductionTaxable);
         var appliedDeduction    = Math.Min(preDeductionTaxable, deductions.Total);
         var taxableRegularEUR   = Math.Max(0m, preDeductionTaxable - appliedDeduction);
@@ -330,19 +419,45 @@ public class GermanyCalculator : ICountryTaxCalculator
         });
 
         // ── Income tax (EStG §32a) ────────────────────────────────────────────
-        var regularTaxEUR = ProgressiveTax(taxableRegularEUR, profile.TaxYear);
-
-        breakdown.Add(new CalculationBreakdownItem
+        // For jointly assessed spouses: Splittingtarif (§32a Abs. 5 EStG).
+        // The taxpayer's prorated share is reported when a spouse income is provided.
+        decimal regularTaxEUR;
+        if (isJoint)
         {
-            Section  = "tax",
-            Label    = "Einkommensteuer (EStG §32a)",
-            Amount   = regularTaxEUR,
-            Base     = taxableRegularEUR,
-            Currency = "EUR"
-        });
+            var spouseEUR = Math.Max(0m,
+                (profile.SpouseAnnualIncome ?? 0m)
+                * GetRate(profile.SpouseAnnualIncomeCurrency, exchangeRates));
+            var combinedBase = taxableRegularEUR + spouseEUR;
+            var combinedTax  = IncomeTaxDE(combinedBase, profile.TaxYear, true);
+            regularTaxEUR = combinedBase > 0m
+                ? Math.Max(0m, combinedTax * (taxableRegularEUR / combinedBase))
+                : 0m;
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "tax",
+                Label    = "Einkommensteuer — Ehegattensplitting (§32a Abs. 5 EStG)",
+                Amount   = regularTaxEUR,
+                Base     = taxableRegularEUR,
+                Currency = "EUR",
+                Note     = $"Дохід дружини/чоловіка: {spouseEUR:F0} EUR. Показано частку платника від спільного податку."
+            });
+        }
+        else
+        {
+            regularTaxEUR = ProgressiveTax(taxableRegularEUR, profile.TaxYear);
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "tax",
+                Label    = "Einkommensteuer (EStG §32a)",
+                Amount   = regularTaxEUR,
+                Base     = taxableRegularEUR,
+                Currency = "EUR"
+            });
+        }
 
         // ── Solidarity surcharge ──────────────────────────────────────────────
-        var soliThreshold = GetSoliThreshold(profile.TaxYear);
+        // Freigrenze is doubled for jointly assessed spouses.
+        var soliThreshold = GetSoliThreshold(profile.TaxYear) * (isJoint ? 2m : 1m);
         var soliEUR = regularTaxEUR > soliThreshold
             ? (regularTaxEUR - soliThreshold) * SoliRate
             : 0m;
@@ -351,7 +466,7 @@ public class GermanyCalculator : ICountryTaxCalculator
             breakdown.Add(new CalculationBreakdownItem
             {
                 Section  = "tax",
-                Label    = "Solidaritätszuschlag (5.5% ab 18 130 EUR ESt)",
+                Label    = $"Solidaritätszuschlag (5,5% ab {soliThreshold:F0} EUR ESt)",
                 Amount   = soliEUR,
                 Base     = regularTaxEUR,
                 Rate     = SoliRate,
@@ -373,8 +488,48 @@ public class GermanyCalculator : ICountryTaxCalculator
                 Note     = "Капітальний дохід після Sparer-Pauschbetrag. Зазвичай утримується брокером/банком."
             });
 
+        // ── Kirchensteuer (church tax) — 8% (BY/BW) or 9% on income tax ───────
+        var churchRate = profile.DeChurchTaxRate ?? 0m;
+        var kirchensteuerEUR = churchRate > 0m
+            ? (regularTaxEUR + investmentTaxEUR) * churchRate
+            : 0m;
+        if (kirchensteuerEUR > 0m)
+        {
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section  = "tax",
+                Label    = $"Kirchensteuer ({churchRate * 100m:F0}%)",
+                Amount   = kirchensteuerEUR,
+                Base     = regularTaxEUR + investmentTaxEUR,
+                Rate     = churchRate,
+                Currency = "EUR",
+                Note     = "8% — Bayern/Baden-Württemberg, 9% — інші землі. Лише для членів зареєстрованих релігійних громад."
+            });
+        }
+
+        // ── Property sale §23 EStG — informational breakdown ──────────────────
+        if (propertyGainEUR > 0m)
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section = "income",
+                Label   = "Прибуток від продажу нерухомості (§23 EStG)",
+                Amount  = propertyGainEUR,
+                Currency = "EUR",
+                Note    = "Оподатковується за прогресивною ставкою (продаж у межах 10 років, не власне житло)."
+            });
+        if (propertyExemptEUR > 0m)
+            breakdown.Add(new CalculationBreakdownItem
+            {
+                Section = "income",
+                Label   = "Продаж нерухомості — звільнено (§23 EStG)",
+                Amount  = 0m,
+                Base    = propertyExemptEUR,
+                Currency = "EUR",
+                Note    = "Понад 10 років володіння або власне житло — не оподатковується."
+            });
+
         // ── Final tax ─────────────────────────────────────────────────────────
-        var estimatedTaxEUR = regularTaxEUR + soliEUR + investmentTaxEUR;
+        var estimatedTaxEUR = regularTaxEUR + soliEUR + investmentTaxEUR + kirchensteuerEUR;
         var remaining       = estimatedTaxEUR - taxPaidEUR;
         var overpayment     = remaining < 0m ? Math.Abs(remaining) : 0m;
         var remainingTaxEUR = Math.Max(0m, remaining);

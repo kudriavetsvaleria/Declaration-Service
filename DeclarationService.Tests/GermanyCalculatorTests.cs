@@ -42,7 +42,8 @@ public class GermanyCalculatorTests
         Assert.Equal(0m, r.FinalTaxDue);
     }
 
-    // 50,000 EUR employment: taxable = 48,770 after Arbeitnehmer-Pauschbetrag (1,230)
+    // 50,000 EUR employment: taxable = 50,000 − 9,150 (Vorsorgepauschale ≈ 18.3% of wage)
+    //                                       − 1,230 (Arbeitnehmer-Pauschbetrag) = 39,620
     [Fact]
     public void Employment50k_CorrectProgressiveTax()
     {
@@ -51,12 +52,10 @@ public class GermanyCalculatorTests
 
         var r = _calc.Calculate(p, Rates);
 
-        // taxable = 50,000 - 1,230 = 48,770
-        Assert.Equal(48_770m, r.TotalTaxableIncomeBGN);
-        // Progressive tax in zone 2 — allow ±10 for decimal/double polynomial rounding
-        Assert.InRange(r.EstimatedTaxBGN, 10_520m, 10_550m);
-        // No solidarity surcharge (estimated tax < 18,130 EUR threshold)
-        Assert.DoesNotContain(r.Breakdown, b => b.Label.Contains("Solidarity"));
+        Assert.Equal(39_620m, r.TotalTaxableIncomeBGN);
+        // Tax on 39,620 in zone 2/3 ≈ 7,400–7,500 EUR
+        Assert.InRange(r.EstimatedTaxBGN, 7_300m, 7_600m);
+        Assert.DoesNotContain(r.Breakdown, b => b.Label.Contains("Solidarit"));
     }
 
     // 400,000 EUR → zone 4 (45%), solidarity surcharge applies
@@ -100,8 +99,8 @@ public class GermanyCalculatorTests
         var r = _calc.Calculate(p, Rates);
 
         Assert.Equal(36_000m, r.TotalIncomeBGN);
-        // taxable = 36,000 - 1,230 = 34,770
-        Assert.Equal(34_770m, r.TotalTaxableIncomeBGN);
+        // taxable = 36,000 − Vorsorgepauschale (36,000 × 0.183 = 6,588) − 1,230 = 28,182
+        Assert.Equal(28_182m, r.TotalTaxableIncomeBGN);
     }
 
     // PLN income converted to EUR (rate 0.23)
@@ -160,7 +159,8 @@ public class GermanyCalculatorTests
 
         // Disability reduces tax (deduction = 1,440 EUR per §33b for 60% GdB)
         Assert.True(with.EstimatedTaxBGN < without.EstimatedTaxBGN);
-        // Tax difference: 1,440 × ~36% marginal ≈ 515–520 EUR
-        Assert.InRange(without.EstimatedTaxBGN - with.EstimatedTaxBGN, 480m, 560m);
+        // After Vorsorgepauschale taxable base ≈ 39,620 → marginal rate ~32%
+        // 1,440 × ~32% ≈ 460 EUR tax saving
+        Assert.InRange(without.EstimatedTaxBGN - with.EstimatedTaxBGN, 420m, 520m);
     }
 }

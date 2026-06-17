@@ -38,6 +38,12 @@ public class TaxProfile
     // Poland-specific flags
     public bool? PlIsEntrepreneur { get; set; }  // Affects IKZE deduction cap (1.5× for entrepreneurs)
 
+    // Germany — Kirchensteuer, Pendlerpauschale, Home-Office (mirrors frontend TaxProfile)
+    public decimal? DeChurchTaxRate { get; set; }       // 0, 0.08 (BY/BW), or 0.09 (other Länder)
+    public decimal? DeCommuteDistanceKm { get; set; }    // one-way home→work distance in km
+    public int? DeCommuteWorkingDays { get; set; }       // working days per year (~220)
+    public int? DeHomeOfficeDays { get; set; }           // home-office days, capped at 210
+
     // Self-employment (BG / PL / DE / FR / ES)
     // JDG=Poland, SVOBODNA_PRAKTIKA/ET_BG=Bulgaria, FREIBERUFLER/GEWERBETREIBENDER=Germany,
     // MICRO_ENTREPRENEUR=France, AUTONOMO=Spain
