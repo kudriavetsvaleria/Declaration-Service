@@ -4,7 +4,7 @@
 
 </div>
 
-# Declaration Service — Backend
+# Declaration Service - Backend
 
 REST API for a tax-declaration assistant that helps Ukrainians living in the EU
 determine their tax residence, filing obligations, and prepare a declaration draft.
@@ -19,13 +19,13 @@ Built with **.NET 8** and **ASP.NET Core**, following **Clean Architecture**.
 
 ## ✨ Features
 
-- **Tax engine** for six countries — Bulgaria, Poland, Germany, France, Spain, Ukraine
+- **Tax engine** for six countries - Bulgaria, Poland, Germany, France, Spain, Ukraine
 - **JWT authentication** with refresh-token rotation (HttpOnly cookie) and Google OAuth
 - **Declarations CRUD** with wizard progress stored as a JSON snapshot
 - **Live exchange rates** (Frankfurter + NBU) with in-memory caching
-- **Security** — rate limiting, CORS, security-headers middleware, BCrypt hashing
-- **Observability** — health/liveness probes and Prometheus metrics
-- **Dockerized** — one command brings up PostgreSQL and the API
+- **Security** - rate limiting, CORS, security-headers middleware, BCrypt hashing
+- **Observability** - health/liveness probes and Prometheus metrics
+- **Dockerized** - one command brings up PostgreSQL and the API
 
 ---
 
@@ -34,8 +34,8 @@ Built with **.NET 8** and **ASP.NET Core**, following **Clean Architecture**.
 Clean Architecture, four projects plus tests:
 
 ```
-DeclarationService.Api/             # HTTP layer — controllers, middleware, DI
-DeclarationService.Application/     # Business logic — services, DTOs, tax calculators
+DeclarationService.Api/             # HTTP layer - controllers, middleware, DI
+DeclarationService.Application/     # Business logic - services, DTOs, tax calculators
 DeclarationService.Domain/          # Domain entities and tax types
 DeclarationService.Infrastructure/  # EF Core, repositories, exchange-rate service
 DeclarationService.Tests/           # xUnit tests (calculators + security)

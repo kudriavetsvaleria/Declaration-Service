@@ -4,7 +4,7 @@
 
 </div>
 
-# Declaration Service — Backend
+# Declaration Service - Backend
 
 REST API для помічника з податкових декларацій, що допомагає українцям у країнах ЄС
 визначити податкове резидентство, обов'язок подавати декларацію та підготувати її чернетку.
@@ -19,13 +19,13 @@ REST API для помічника з податкових декларацій,
 
 ## ✨ Можливості
 
-- **Податковий рушій** для шести країн — Болгарія, Польща, Німеччина, Франція, Іспанія, Україна
+- **Податковий рушій** для шести країн - Болгарія, Польща, Німеччина, Франція, Іспанія, Україна
 - **JWT-автентифікація** з ротацією refresh-токена (HttpOnly cookie) та Google OAuth
 - **CRUD декларацій** зі збереженням прогресу майстра у вигляді JSON-знімка
 - **Актуальні курси валют** (Frankfurter + НБУ) з кешуванням у пам'яті
-- **Безпека** — rate limiting, CORS, middleware безпекових заголовків, хешування BCrypt
-- **Спостережуваність** — health/liveness проби та метрики Prometheus
-- **Docker** — одна команда піднімає PostgreSQL та API
+- **Безпека** - rate limiting, CORS, middleware безпекових заголовків, хешування BCrypt
+- **Спостережуваність** - health/liveness проби та метрики Prometheus
+- **Docker** - одна команда піднімає PostgreSQL та API
 
 ---
 
@@ -34,14 +34,14 @@ REST API для помічника з податкових декларацій,
 Clean Architecture, чотири проєкти плюс тести:
 
 ```
-DeclarationService.Api/             # HTTP-шар — контролери, middleware, DI
-DeclarationService.Application/     # Бізнес-логіка — сервіси, DTO, податкові калькулятори
+DeclarationService.Api/             # HTTP-шар - контролери, middleware, DI
+DeclarationService.Application/     # Бізнес-логіка - сервіси, DTO, податкові калькулятори
 DeclarationService.Domain/          # Доменні сутності та податкові типи
 DeclarationService.Infrastructure/  # EF Core, репозиторії, сервіс курсів валют
 DeclarationService.Tests/           # xUnit-тести (калькулятори + безпека)
 ```
 
-Кожен калькулятор країни — це stateless-стратегія, що реалізує `ICountryTaxCalculator`,
+Кожен калькулятор країни - це stateless-стратегія, що реалізує `ICountryTaxCalculator`,
 тож додавання нової країни зводиться до реалізації інтерфейсу та реєстрації в DI.
 
 ---
